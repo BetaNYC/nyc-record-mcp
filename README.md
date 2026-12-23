@@ -63,7 +63,7 @@ Every tool only reads, and says so to your AI app with MCP tool annotations (`re
 
 ### `search_notices`
 
-Full-text search across notice titles, descriptions, and agency names.
+Full-text search across notice titles, descriptions, and agency names. An empty or blank `query` is refused.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
@@ -82,15 +82,17 @@ search_notices("cybersecurity", limit=50)
 
 Get notices from a specific city agency. Accepts partial name matches. A `%` or `_` in the name is passed to NYC Open Data's `like` match as typed, where it matches any text or any one character.
 
+Agency names are written out in full, usually without "Department of" (DCAS is "Citywide Administrative Services"), and acronyms do not match. When the name matches no agency, the answer says so in a `no_match` field, with tips for finding the right name: an empty list there means the name was not found, not that the agency published nothing. An empty or blank `agency_name` is refused.
+
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `agency_name` | string | yes | — | Agency name or partial name |
+| `agency_name` | string | yes | — | Part of the agency's full name, as the City Record writes it |
 | `limit` | integer | no | 25 | Max results (1 to 100; more is lowered to 100) |
 | `offset` | integer | no | 0 | Skip this many notices, for the next page |
 
 ```
-get_notices_by_agency("DCAS")
-get_notices_by_agency("Department of City Planning")
+get_notices_by_agency("Citywide Administrative Services")
+get_notices_by_agency("City Planning")
 get_notices_by_agency("Parks")
 ```
 
@@ -132,7 +134,7 @@ get_procurement_notices(limit=100)
 
 ### `get_public_hearings`
 
-Returns recent public hearings, public comment periods, agency meetings, and general notices.
+Returns recent public hearings, public comment periods and agency meetings: every notice of type Public Hearings, Public Comment or Meeting, and those of the generic type Notice that are public comment on contract awards or whose title or description says hearing, comment or meeting. Other generic notices (Local Law 63 contract notices, advance payment notices, executive orders, proclamations and similar) are left out; `get_notices_by_type("Notice")` lists them all.
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|

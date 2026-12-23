@@ -145,7 +145,7 @@ const DOMAIN_TOOLS: Tool[] = [
     inputSchema: {
       type: "object",
       properties: {
-        agency_name: { type: "string", description: "Agency name or partial name, e.g. 'DCAS', 'Parks'" },
+        agency_name: { type: "string", description: "Part of the full agency name, e.g. 'Citywide Administrative Services'; acronyms (DCAS) do not match" },
         limit: LIMIT_PROP,
         offset: OFFSET_PROP,
       },
@@ -262,9 +262,13 @@ const limit = z
   .min(1, "must be a whole number of at least 1")
   .optional();
 
+/** Text that must say something: an empty or blank search or agency name matched every notice
+ * and came back as if it had matched (bench loop 1, 2026-12-23). */
+const notBlank = z.string().refine((s) => s.trim() !== "", "must not be empty; give a word to search for");
+
 export const SCHEMAS = {
-  search_notices: z.object({ query: z.string(), limit, offset }).strict(),
-  get_notices_by_agency: z.object({ agency_name: z.string(), limit, offset }).strict(),
+  search_notices: z.object({ query: notBlank, limit, offset }).strict(),
+  get_notices_by_agency: z.object({ agency_name: notBlank, limit, offset }).strict(),
   get_notices_by_type: z.object({ notice_type: z.enum(NOTICE_TYPES), limit, offset }).strict(),
   get_procurement_notices: z.object({ limit, offset }).strict(),
   get_public_hearings: z.object({ limit, offset }).strict(),
@@ -329,7 +333,7 @@ function useLimit(asked: number | undefined, dflt: number, max: number): { limit
  * to get them, the notices, and the source object. The last is the human-readable Source line
  * with the link and the time it was fetched (shared provenance(), kind "live").
  */
-function answer(page: NoticePage, use: { limit: number; note?: string }, open?: OpenExtras) {
+function answer(page: NoticePage, use: { limit: number; note?: string }, open?: OpenExtras, noMatch?: string) {
   const p = provenance({
     ...SOURCE,
     kind: "live",
@@ -348,6 +352,7 @@ function answer(page: NoticePage, use: { limit: number; note?: string }, open?: 
       ? { how_to_get_more: `Call again with offset ${next} (and the same limit, ${use.limit}) for the next notices, or narrow the search.` }
       : {}),
     ...(use.note ? { note: use.note } : {}),
+    ...(noMatch ? { no_match: noMatch } : {}),
     ...(open ? openSummary(open, cityRows) : {}),
     notices: listed,
     // For the open list, provenance() adds changed_by_betanyc (kind and detail).
@@ -359,6 +364,16 @@ function answer(page: NoticePage, use: { limit: number; note?: string }, open?: 
       { type: "text" as const, text: p.text },
     ],
   };
+}
+
+/** What an agency search that matched no agency name says, instead of a bare empty list. */
+export function agencyNoMatch(name: string): string {
+  return (
+    `No agency name in City Record Online contains "${name}". This means the name was not found, not that the agency published nothing. ` +
+    "Agency names are written out in full, usually without \"Department of\" (for example \"Citywide Administrative Services\" for DCAS, " +
+    "\"Parks and Recreation\", \"Housing Preservation and Development\"), and acronyms do not match. Try one word of the full name, " +
+    "or call search_notices with the agency's name and read agency_name in the notices it returns."
+  );
 }
 
 export interface OpenExtras {
@@ -406,7 +421,11 @@ export async function callTool(name: string, args: unknown) {
       case "get_notices_by_agency": {
         const { agency_name, limit, offset } = parseToolArgs("get_notices_by_agency", args);
         const use = useLimit(limit, 25, MAX_LIMIT.default);
-        return answer(await getNoticesByAgency(agency_name, use.limit, offset), use);
+        const page = await getNoticesByAgency(agency_name, use.limit, offset);
+        // The query filters on agency_name alone, so no row on the first page means no agency
+        // name contains the text: an unknown name, not an agency with no notices.
+        const unmatched = page.notices.length === 0 && page.offset === 0;
+        return answer(page, use, undefined, unmatched ? agencyNoMatch(agency_name) : undefined);
       }
       case "get_notices_by_type": {
         const { notice_type, limit, offset } = parseToolArgs("get_notices_by_type", args);

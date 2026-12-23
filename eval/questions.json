@@ -97,8 +97,10 @@
       "q": "Show me the next page of public hearings (notices 26 to 50).",
       "tool": "get_public_hearings",
       "args": { "limit": 25, "offset": 25 },
+      "asked_at": "2026-12-23T11:07:52.632-05:00",
+      "note": "Re-recorded live through the server on 2026-12-23 at 11:07 New York time (bench loop 1, read-only, with npm run eval -- --record), because get_public_hearings no longer takes every generic Notice: the 2026-11-18 recording asked a different query. The recorded rows have no contact fields.",
       "checks": [
-        { "top": { "index": 0, "request_id": "20261109025" } },
+        { "top": { "index": 0, "request_id": "20261211020" } },
         { "field": ["offset", 25] },
         { "all_in": ["type_of_notice_description", ["Public Hearings", "Public Comment", "Meeting", "Notice"]] }
       ]

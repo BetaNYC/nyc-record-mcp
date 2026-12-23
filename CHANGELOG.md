@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **`get_notices_by_agency`: an unknown agency name no longer looks like an agency with no
+  notices.** The tool's own example was `'DCAS'`, which matches nothing: the dataset writes
+  "Citywide Administrative Services" and knows no acronyms. The example is now the full name and
+  says acronyms do not match. When the first page is empty (the query filters on `agency_name`
+  alone, so no agency name contains the text), the answer adds a `no_match` sentence saying the
+  name was not found, not that the agency published nothing, with how to find the right name.
+  The README's example `"Department of City Planning"`, which also matched nothing, is now
+  `"City Planning"`.
+- **`get_public_hearings` no longer takes every generic `Notice`.** It took the whole
+  `Notice` type, so Comptroller advance payment notices, Local Law 63 contract notices,
+  executive orders and the like came first and pushed real hearings off the page. A `Notice` is
+  now kept only when its section is "Public Comment on Contract Awards" or its title or first
+  description says hearing, comment or meeting. Public Hearings, Public Comment and Meeting are
+  kept whole, as before. Checked live on 2026-12-23 against notices since 2025-12-01: 395 of
+  2,640 generic notices are left out (294 of them Local Law 63 notices); concept papers,
+  environmental review notices, School Construction Authority filings and reopened rule comment
+  periods are kept. `get_notices_by_type` with `Notice` still lists them all. Eval Q09 was
+  re-recorded for the new query.
+- **An empty or blank `agency_name` (`get_notices_by_agency`) or `query` (`search_notices`) is
+  refused** with a plain message and no request. Before, it matched every notice and came back
+  as if it had matched.
+
 ## [2.0.0] - 2026-11-19
 
 Prepared as 1.3.0 (PRs #19, #20 and #34 to #39) and released as 2.0.0, because it changes
