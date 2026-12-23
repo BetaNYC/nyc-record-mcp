@@ -7,6 +7,15 @@ This page lists the changes to nyc-record-mcp that a reader would notice: new to
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/nyc-record-mcp/issues).
 
+## 2026-12-23: Agency names that match nothing now say so, and the hearings list is tighter
+
+- **Tags:** MCP, Correction
+- **What changed:** Asking for an agency's notices by its acronym, such as DCAS, found nothing and looked like an agency with no notices. The tool's own example was DCAS. The City Record writes agency names out in full ("Citywide Administrative Services"), so the example is now the full name, and when a name matches no agency the answer says the name was not found and how to find the right one. The list of public hearings, comment periods and meetings also took in unrelated notices, such as payment notices from the Comptroller and contract notices, which pushed real hearings down the list. It now keeps a general notice only when it invites public comment or announces a hearing or meeting. A blank agency name or search now gets a plain message instead of a list of unrelated notices.
+- **If you used the old numbers:** From May 21, 2026, an agency search by acronym, or by a name the City Record writes differently, came back empty without saying why. If you were told an agency had no notices, ask again with the agency's full name.
+- **Who it affects:** Anyone who looks up an agency's notices by name, or asks for upcoming hearings.
+- **MCP version:** [nyc-record-mcp 2.1.0](CHANGELOG.md#210---2026-12-23)
+- **More detail:** [The issue](https://github.com/BetaNYC/nyc-record-mcp/issues/45) · [Release notes](CHANGELOG.md#210---2026-12-23)
+
 ## 2026-11-19: Ask the server where its data comes from
 
 - **Tags:** MCP
