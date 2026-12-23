@@ -14,12 +14,15 @@
 // an integer with a minimum and a maximum, says a larger number is lowered, and the answer guide
 // names the two text blocks. Measured 16,517 characters with shared module 1.5.1; 16,876 after
 // the open-solicitation labels (include_superseded, the description naming betanyc_notes).
+// Raised on purpose 2026-12-23 (bench loop 1): get_notices_by_agency's example was 'DCAS', an
+// acronym that matches nothing; the example is now the full name and says acronyms do not match.
+// Measured 17,038 characters.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { TOOLS, SERVER_INSTRUCTIONS, ANSWER_GUIDE } from "../dist/tools.js";
 import { toolListSize } from "../dist/betanyc-tools.js";
 
-const BUDGET_CHARS = 17_000;
+const BUDGET_CHARS = 17_100;
 
 test("tool definitions plus server instructions stay within the size budget", () => {
   const size = toolListSize(TOOLS, SERVER_INSTRUCTIONS);
