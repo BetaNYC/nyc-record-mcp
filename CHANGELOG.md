@@ -22,11 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   executive orders and the like came first and pushed real hearings off the page. A `Notice` is
   now kept only when its section is "Public Comment on Contract Awards" or its title or first
   description says hearing, comment or meeting. Public Hearings, Public Comment and Meeting are
-  kept whole, as before. Checked live on 2026-12-23 against notices since 2025-12-01: 395 of
-  2,640 generic notices are left out (294 of them Local Law 63 notices); concept papers,
+  kept whole, as before. Checked live on 2026-12-23 against notices since 2025-12-01: 926 of
+  2,640 generic notices are left out (348 of them Local Law 63 notices); concept papers,
   environmental review notices, School Construction Authority filings and reopened rule comment
   periods are kept. `get_notices_by_type` with `Notice` still lists them all. Eval Q09 was
-  re-recorded for the new query.
+  re-recorded for the new query. Ratifications of minor rules violations are left out too: they
+  cite the "notice and comment" rules an agency missed, and invite no comment.
 - **An empty or blank `agency_name` (`get_notices_by_agency`) or `query` (`search_notices`) is
   refused** with a plain message and no request. Before, it matched every notice and came back
   as if it had matched.

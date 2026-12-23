@@ -270,19 +270,21 @@ export function getProcurementNotices(limit = 25, offset = 0): Promise<NoticePag
  * get_public_hearings' $where. The three hearing types are taken whole. The generic "Notice"
  * type is not: checked live 2026-12-23 (notices since 2025-12-01), it was 2,640 rows, of which
  * 1,625 are in the section "Public Comment on Contract Awards" (real comment periods) and the
- * rest are mostly Special Materials: Local Law 63 contract notices (294), Comptroller advance
+ * rest are mostly Special Materials: Local Law 63 contract notices (348), Comptroller advance
  * payment notices, executive orders, proclamations, minor rules violation ratifications. A
  * Notice is kept when it is in that section, or its title or first description says hearing,
  * comment or meeting: that keeps concept papers, environmental review notices, School
  * Construction Authority filings and reopened rule comment periods, which invite comment in
- * their text but not in their title. It dropped 395 of the 2,640. Values are in NOTICE_TYPES.
+ * their text but not in their title. It drops 926 of the 2,640. Minor rules violation
+ * ratifications are left out by their text: they cite the "notice and comment requirements" an
+ * agency missed, and invite no comment (bench loop 2, same day). Values are in NOTICE_TYPES.
  */
 export const PUBLIC_HEARINGS_WHERE =
   "type_of_notice_description in ('Public Hearings','Public Comment','Meeting') OR " +
   "(type_of_notice_description = 'Notice' AND (section_name = 'Public Comment on Contract Awards' OR " +
   "upper(short_title) like '%HEARING%' OR upper(short_title) like '%COMMENT%' OR upper(short_title) like '%MEETING%' OR " +
-  "upper(additional_description_1) like '%PUBLIC HEARING%' OR upper(additional_description_1) like '%PUBLIC MEETING%' OR " +
-  "upper(additional_description_1) like '%COMMENT%'))";
+  "((upper(additional_description_1) like '%PUBLIC HEARING%' OR upper(additional_description_1) like '%PUBLIC MEETING%' OR " +
+  "upper(additional_description_1) like '%COMMENT%') AND upper(additional_description_1) not like '%MINOR RULE%')))";
 
 export function getPublicHearings(limit = 25, offset = 0): Promise<NoticePage> {
   return page({ where: PUBLIC_HEARINGS_WHERE, order: "start_date DESC" }, limit, offset);

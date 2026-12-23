@@ -70,6 +70,8 @@ test("get_public_hearings keeps hearing, comment and meeting types, and only hea
   assert.match(where, /section_name = 'Public Comment on Contract Awards'/);
   for (const w of ["HEARING", "COMMENT", "MEETING"]) assert.match(where, new RegExp(`upper\\(short_title\\) like '%${w}%'`));
   for (const w of ["PUBLIC HEARING", "PUBLIC MEETING", "COMMENT"]) assert.match(where, new RegExp(`upper\\(additional_description_1\\) like '%${w}%'`));
+  // A ratification cites the comment rules an agency missed; it invites no comment (loop 2).
+  assert.match(where, /COMMENT%'\) AND upper\(additional_description_1\) not like '%MINOR RULE%'\)/);
   // The generic type is no longer taken whole.
   assert.doesNotMatch(where, /'Meeting','Notice'\)/);
 });
