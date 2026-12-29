@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js";
 
 test("stdout holds only JSON-RPC messages", async () => {
-  const child = spawn(process.execPath, [new URL("../dist/index.js", import.meta.url).pathname], {
+  const child = spawn(process.execPath, [new URL("../dist/index.js", import.meta.url).pathname], { env: { ...process.env, BETANYC_NOTICES: "off" },
     stdio: ["pipe", "pipe", "pipe"],
   });
   let out = "";
