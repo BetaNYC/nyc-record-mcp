@@ -13,8 +13,8 @@ import { assertEveryToolExplained, BETANYC_INSTRUCTIONS, SHARED_MODULE_VERSION }
 const DS_TEXT = readFileSync(new URL("../DATA-SOURCES.json", import.meta.url), "utf8");
 const NAMES = TOOLS.map((t) => t.name);
 
-test("shared module 1.5.2", () => {
-  assert.equal(SHARED_MODULE_VERSION, "1.5.2");
+test("shared module 1.6.0", () => {
+  assert.equal(SHARED_MODULE_VERSION, "1.6.0");
 });
 
 test("every tool says where its data comes from, so a new tool cannot ship unexplained", () => {
