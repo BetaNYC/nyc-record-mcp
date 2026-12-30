@@ -25,5 +25,5 @@ server.setRequestHandler(CallToolRequestSchema, async (request) =>
 
 // Short notes from BetaNYC (mcp-server#158): read in the background, never part of the data. BETANYC_NOTICES
 // turns them down or off; off makes no request. The words about it go to stderr: stdout is the protocol's.
-const transport = connectNotices(new StdioServerTransport(), { serverName: "nyc-record-mcp", version: version, repoUrl: "https://github.com/BetaNYC/nyc-record-mcp" });
+const transport = connectNotices(new StdioServerTransport(), { serverName: "nyc-record-mcp", version: version, npmPackage: "@betanyc/nyc-record-mcp", repoUrl: "https://github.com/BetaNYC/nyc-record-mcp" });
 await server.connect(transport);
