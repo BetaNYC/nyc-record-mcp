@@ -93,24 +93,15 @@ test("% and _ in a search mean themselves, and a name in personnel listings is n
 });
 
 test("a short word is found after every character that comes before one in the recorded notices, but not in an HTML tag", async (t) => {
-  const recorded = new Set();
-  const dir = new URL("../eval/fixtures/", import.meta.url);
-  for (const file of readdirSync(dir)) {
-    // JSON text inside JSON text: read every string of it, however deep.
-    const read = (v) => {
-      if (typeof v === "string") {
-        if (/^\s*[[{]/.test(v)) try { return read(JSON.parse(v)); } catch {}
-        for (const [, before] of v.matchAll(/([^\p{L}\p{M}\p{N}])[\p{L}\p{N}]{1,3}(?![\p{L}\p{N}])/gu)) recorded.add(before);
-      } else if (v && typeof v === "object") Object.values(v).forEach(read);
-    };
-    const { key: _request, ...answer } = JSON.parse(readFileSync(new URL(file, dir), "utf8"));
-    read(answer);
+  const before = new Set();
+  for (const { our_text: _ours, ...notice } of recorded.values()) {
+    for (const [, c] of Object.values(notice).join(" ").matchAll(/([^\p{L}\p{M}\p{N}])[\p{L}\p{N}]{1,3}(?![\p{L}\p{N}])/gu)) before.add(c);
   }
-  assert.ok(recorded.size > 20, `${recorded.size} characters read`);
+  assert.ok(before.size > 20, `${before.size} characters read`);
   const calls = mock(t, { others: 5, staff: 0 });
   await searchNotices("Room #143", 2);
   const where = calls[0].get("$where");
-  const missed = [...recorded].filter((c) => !where.includes(`like '%${c === "'" ? "''" : c === "_" ? "\\_" : c}143%'`));
+  const missed = [...before].filter((c) => !where.includes(`like '%${c === "'" ? "''" : c === "_" ? "\\_" : c}143%'`));
   assert.deepEqual(missed.sort(), ["<", "=", "\u00b0"], "left out: HTML tags, web addresses, degrees");
 });
 
@@ -164,12 +155,14 @@ test("a notice that seems to match only through rarer HTML is still listed, and 
     { request_id: "RD", short_title: "R&D; Technology projects" },
     { request_id: "MAIL", short_title: "Request for construction", contact_name: "Procurement <bids@example.com>" },
     { request_id: "NEIL", short_title: "Award", contact_name: "<Neil Armstrong>" },
+    { request_id: "URL", short_title: "Solar", additional_description_1: "Download forms at <https://nyc.gov/bids> today." },
+    { request_id: "LESS", short_title: "Transit", additional_description_1: "<p>If x<y, vendor shall deliver electric buses.</p>" },
   ];
   cityAnswers(t, rows);
   const black = await searchNotices("Black owned");
   assert.deepEqual(black.notices.map((n) => n.request_id), ["RARE", "REAL"], "nothing is dropped");
   assert.match(black.searchNote, /^These seem to match only .* about the search: RARE\. Every notice/);
-  for (const [query, id] of [["AT&T renewal", "ATT"], ["R&D technology", "RD"], ["bids@example.com construction", "MAIL"], ["Neil Armstrong", "NEIL"]]) {
+  for (const [query, id] of [["AT&T renewal", "ATT"], ["R&D technology", "RD"], ["bids@example.com construction", "MAIL"], ["Neil Armstrong", "NEIL"], ["nyc bids", "URL"], ["electric buses", "LESS"]]) {
     const { notices, searchNote } = await searchNotices(query);
     assert.deepEqual(notices.map((n) => n.request_id), [id], query);
     assert.match(searchNote, /^Every notice/, query);
