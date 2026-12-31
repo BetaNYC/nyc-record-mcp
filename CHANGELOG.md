@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- Updated the packages this server installs (`npm audit fix`, lock file only). The warnings were in the MCP
+  SDK's web-server parts (hono, proxy-addr, qs, ip-address and others). This server talks over stdio and never
+  starts a web server, so they could not be reached here. One warning is left, for zod 3: it is about very large
+  lists checked against a size limit, and no tool here takes a list.
+
 ## [2.2.0] - 2026-12-29
 
 Moves to BetaNYC's shared module 1.8.0.
