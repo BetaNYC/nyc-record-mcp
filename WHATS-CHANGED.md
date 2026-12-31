@@ -7,6 +7,15 @@ This page lists the changes to nyc-record-mcp that a reader would notice: new to
 
 To report a bug in this server or ask for a new feature, [open an issue on GitHub](https://github.com/BetaNYC/nyc-record-mcp/issues).
 
+## Unreleased: Every notice has its own link, and searches of several words find the phrase
+
+- **Tags:** MCP, Correction
+- **What changed:** Every notice now comes with a link to that notice, in a field named betanyc_link that BetaNYC adds. Before, the only link was to the whole dataset, and an AI app could give you that as the link to the notice. City staff listings (appointments, departures and pay changes) have no page of their own at the City Record, so they link to their row on NYC Open Data. A search of several words was slow, sometimes gave up, and put notices first that only had the words somewhere in the text. Now every word must be in the notice, notices with the exact phrase come first, and staff listings come last. The topic searches we timed took 1 to 9 seconds; one of them used to take 49. A search for a rare staff name can still take close to a minute. Some dashes and quote marks are lost in the City's data. We now show � in those places and say so in the answer; the notice's own page still has the original. The list of public hearings now says plainly that it is sorted by the day a notice was posted. It is not a list of upcoming hearings, so check each notice's event date.
+- **If you used the old numbers:** From May 21, 2026, a link given with a notice went to the whole dataset, not the notice, and the first results of a search of several words may not have been about your topic. Ask again to get the notice's own link and better matches.
+- **Who it affects:** Anyone who searches the City Record, or shares a link to a notice.
+- **MCP version:** [nyc-record-mcp 2.3.0](CHANGELOG.md)
+- **More detail:** [Links](https://github.com/BetaNYC/nyc-record-mcp/issues/52) · [Search](https://github.com/BetaNYC/nyc-record-mcp/issues/43) · [Hearings](https://github.com/BetaNYC/nyc-record-mcp/issues/41)
+
 ## 2026-12-29: The server can show short notes from BetaNYC
 
 - **Tags:** MCP
