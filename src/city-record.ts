@@ -270,9 +270,10 @@ const SEARCH_TEXT = "betanyc_search_text";
 /** The searched text as one SoQL expression, upper case. */
 const searchText = (fields: string[]): string => `upper(' ' || ${fields.map((f) => `coalesce(${f},'')`).join(" || ' ' || ")})`;
 
-/** The words of a query, upper case, without quotation marks or the punctuation around each word. */
+/** The words of a query, upper case, without quotation marks or the punctuation around each word. A `%`
+ * or `_` stays: "100% construction" must not find every 100. */
 export function searchWords(query: string): string[] {
-  const words = query.toUpperCase().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean);
+  const words = query.toUpperCase().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}%_]+|[^\p{L}\p{N}%_]+$/gu, "")).filter((w) => /[\p{L}\p{N}]/u.test(w));
   return [...new Set(words)];
 }
 
@@ -282,7 +283,7 @@ const likeText = (s: string): string => soqlString(s.replace(/[\\%_]/g, "\\$&"))
 
 /** What can stand before a word. \u00a0 is the City's non-breaking space and \u001a its broken dashes and
  * quotes: without them "RFI Staten Island" missed a notice titled "... (\u001aRFI\u001a)". */
-const WORD_STARTS = [..." (>/-,;:\n\"'\u00a0\u001a"];
+const WORD_STARTS = [..." (>/-,;:\n\r\t\"'\u00a0\u001a"];
 
 /** All the words' tests. The plain ones go first: they rule out most rows before the word-start
  * tests of each short word, which made "Li Wu" run past 60 s. `plurals`: a plural also finds its

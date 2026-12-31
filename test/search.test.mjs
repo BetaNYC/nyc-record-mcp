@@ -41,11 +41,12 @@ test("one word goes to full-text search, as before; several words do not", async
 
 test("words lose quotes and outer punctuation, repeats count once, and a short word must start a word", async (t) => {
   assert.deepEqual(searchWords(' "Open Data," (open) - R&D '), ["OPEN", "DATA", "R&D"]);
+  assert.deepEqual(searchWords('"100%," % construction'), ["100%", "CONSTRUCTION"]);
   const calls = mock(t, { others: 5, staff: 0 });
   await searchNotices("art grants", 2);
   assert.match(calls[0].get("$where"), /like '% ART%' OR .*like '%\(ART%'/);
   assert.match(calls[0].get("$where"), /like '%ART%' AND .*like '%GRANT%' AND \(.*like '% ART%'/, "the plain test only narrows; the word-start test still applies");
-  assert.ok(["\u00a0ART", "\u001aART", '"ART', "''ART"].every((w) => calls[0].get("$where").includes(`like '%${w}%'`)), "after the City's odd spaces and broken quotes too");
+  assert.ok(["\tART", "\rART", "\u00a0ART", "\u001aART", '"ART', "''ART"].every((w) => calls[0].get("$where").includes(`like '%${w}%'`)), "after the City's odd spaces and broken quotes too");
   const page = await searchNotices("Men's shelter", 2);
   assert.match(calls[1].get("$where"), /like '%MEN%' AND .*like '%SHELTER%' AND \(.*like '% MEN%'/, "Men's is a short word too, or it would match department");
   assert.match(page.searchNote, /did not reach them/);
@@ -85,6 +86,7 @@ test("% and _ in a search mean themselves, and a name in personnel listings is n
   const [others, staff] = calls.map((c) => c.get("$where"));
   assert.ok(others.includes("like '%OP\\_N%'"), others);
   assert.ok(calls[0].get("$order").includes("like '%OP\\_N 100\\% JAMES%'"));
+  assert.ok([others, staff].every((w) => w.includes("like '%100\\%%'")), "100% is not any 100");
   assert.ok(others.includes("like '%JAME%'"));
   assert.ok(staff.includes("like '%JAMES%'") && !staff.includes("like '%JAME%'"));
 });
