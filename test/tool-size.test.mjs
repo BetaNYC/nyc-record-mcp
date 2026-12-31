@@ -17,13 +17,15 @@
 // Raised on purpose 2026-12-23 (bench loop 1): get_notices_by_agency's example was 'DCAS', an
 // acronym that matches nothing; the example is now the full name and says acronyms do not match.
 // Measured 17,038 characters.
+// Raised on purpose 2026-12-30 (#41): get_public_hearings says it is sorted by date posted and is not
+// a list of upcoming hearings.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { TOOLS, SERVER_INSTRUCTIONS, ANSWER_GUIDE } from "../dist/tools.js";
 import { toolListSize } from "../dist/betanyc-tools.js";
 
 // Shared module 1.7.0 says how to get the short and the full answers (about 250 characters).
-const BUDGET_CHARS = 17_400;
+const BUDGET_CHARS = 17_500;
 
 test("tool definitions plus server instructions stay within the size budget", () => {
   const size = toolListSize(TOOLS, SERVER_INSTRUCTIONS);
@@ -37,4 +39,12 @@ test("the shared answer guide is said once, in the instructions, not in tool des
       assert.ok(!t.description.includes(phrase), `${t.name} repeats "${phrase}"; it belongs in the instructions`);
     }
   }
+});
+
+// #41: an assistant picks a tool from its description, and used this one for "coming up" questions.
+test("get_public_hearings says it is newest posted first, takes general notices, and is not a list of upcoming hearings", () => {
+  const { description } = TOOLS.find((t) => t.name === "get_public_hearings");
+  assert.match(description, /general notices/);
+  assert.match(description, /date posted, not event date/);
+  assert.match(description, /not a list of upcoming hearings/);
 });
