@@ -29,8 +29,9 @@ for (const [name, args] of Object.entries(CALLS)) {
       assert.match(n.request_id, /^\d+$/);
       assert.match(n.start_date, /^\d{4}-\d{2}-\d{2}T00:00:00\.000$/);
       assert.equal(typeof n.agency_name, "string");
+      assert.match(n.betanyc_link, new RegExp(`${n.request_id}$`));
     }
     assert.equal(body.source.as_of_kind, "retrieved");
-    assert.ok(r.content.at(-1).text.endsWith("Link: https://data.cityofnewyork.us/d/dg92-zbpx"));
+    assert.ok(r.content.at(-1).text.endsWith("https://data.cityofnewyork.us/d/dg92-zbpx"));
   });
 }

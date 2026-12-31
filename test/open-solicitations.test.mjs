@@ -203,7 +203,7 @@ test("an extension folds its original, and the later deadline is the one listed"
   const body = await call();
   assert.deepEqual(ids(body), [ext.request_id]);
   // The folded-into (current) row keeps every City field, due_date included, exactly.
-  const { betanyc_notes, ...fields } = body.notices[0];
+  const { betanyc_notes, betanyc_link, ...fields } = body.notices[0];
   assert.deepEqual(fields, ext);
   assert.deepEqual(betanyc_notes.supersedes, [
     { request_id: orig.request_id, notice_kind: "original", start_date: orig.start_date, due_date: orig.due_date },
@@ -265,8 +265,9 @@ test("the reviewer's case: old round, re-bid, then a cancellation a day later; t
   assert.deepEqual(n.matching_cancellations.map((x) => x.request_id), [cancel.request_id]);
   // The cancellation notice itself is under cancelled: the City's full row, unchanged, plus a note.
   assert.equal(body.cancelled.length, 1);
-  const { betanyc_notes, ...fields } = body.cancelled[0];
+  const { betanyc_notes, betanyc_link, ...fields } = body.cancelled[0];
   assert.deepEqual(fields, cancel);
+  assert.equal(betanyc_link, `https://a856-cityrecord.nyc.gov/RequestDetail/${cancel.request_id}`);
   assert.deepEqual(betanyc_notes.matches.map((x) => x.request_id).sort(), [old.request_id, rebid.request_id].sort());
   assert.ok(betanyc_notes.notes.some((x) => /^This cancellation notice matches .*None of them is taken off the list/.test(x)));
 });
@@ -483,12 +484,12 @@ test("paging counts the City's notices, so offsets stay right after folding", as
   assert.equal(second.more_available, false);
 });
 
-test("the City's fields are passed on unchanged; BetaNYC's additions are only under betanyc_notes", async (t) => {
+test("the City's fields are passed on unchanged; BetaNYC's additions are only betanyc_notes and betanyc_link", async (t) => {
   fixClock(t, "2026-11-18T13:35:00-05:00");
   const rows = [row("20260415039"), row("20260408021"), row("20261007001")];
   mockDataset(t, rows);
   for (const n of (await call()).notices) {
-    const { betanyc_notes, ...fields } = n;
+    const { betanyc_notes, betanyc_link, ...fields } = n;
     assert.deepEqual(fields, rows.find((r) => r.request_id === n.request_id), n.request_id);
     assert.ok(betanyc_notes.notice_kind);
   }

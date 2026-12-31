@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Every notice has its own link, `betanyc_link`** (#52), in every tool that returns notices, the open list's
+  `cancelled` included. Answers linked only the whole dataset, so an assistant gave that link as the notice's.
+  BetaNYC makes the link from `request_id`: the notice's page on City Record Online (checked by hand for notices
+  from 2003, 2024 and 2026), or, for a Changes in Personnel listing, which has no page there, its row on NYC Open
+  Data. The City's fields are as before. The Source line now says its link is the whole dataset's: programs that
+  look for `Link: ` or `Official record: ` in that line should look for `Link to the whole dataset: ` or
+  `Official record (link to the whole dataset): `.
+
 ### Fixed
 
 - **`get_public_hearings` says what it returns** (#41): notices newest posted first, general notices that mention a
