@@ -36,7 +36,7 @@ test("one word goes to full-text search, as before; several words do not", async
   const [where, order] = [calls[1].get("$where"), calls[1].get("$order")];
   assert.equal(calls[1].get("$q"), null);
   assert.ok(where.endsWith("AND our_text like '%MAYOR%' AND our_text like '%OFFICE%' AND our_text like '%HEARING%'"), where);
-  assert.equal(order, "case(our_text like '%MAYOR''S OFFICE HEARINGS%',1,true,0) DESC,start_date DESC,:id");
+  assert.equal(order, "case(our_text like '%MAYOR-S OFFICE HEARINGS%',1,true,0) DESC,start_date DESC,:id");
   assert.ok(page.notices.every((n) => !("our_text" in n)), "our computed column is not passed off as the City's");
 });
 
@@ -47,7 +47,7 @@ test("words lose quotes and outer punctuation, repeats count once, and a short w
   await searchNotices("art grants", 2);
   assert.match(calls[0].get("$where"), /like '% ART%' OR .*like '%\(ART%'/s);
   assert.match(calls[0].get("$where"), /like '%ART%' AND .*like '%GRANT%' AND \(.*like '% ART%'/s, "the plain test only narrows; the word-start test still applies");
-  assert.ok(["\tART", "\rART", "\u00a0ART", "\u001aART", '"ART', "''ART"].every((w) => calls[0].get("$where").includes(`like '%${w}%'`)), "after the City's odd spaces and broken quotes too");
+  assert.ok([" ART", "-ART", '"ART'].every((w) => calls[0].get("$where").includes(`like '%${w}%'`)), "after the City's odd spaces and broken quotes too");
   const page = await searchNotices("Men's shelter", 2);
   assert.match(calls[1].get("$where"), /like '%MEN%' AND .*like '%SHELTER%' AND \(.*like '% MEN%'/s, "Men's is a short word too, or it would match department");
   assert.match(page.searchNote, /did not reach them/);
@@ -92,45 +92,35 @@ test("% and _ in a search mean themselves, and a name in personnel listings is n
   assert.ok(staff.includes("like '%JAMES%'") && !staff.includes("like '%JAME%'"));
 });
 
-test("a short word is found after every character that comes before one in the recorded notices, but not in an HTML tag", async (t) => {
-  const before = new Set();
-  for (const { our_text: _ours, ...notice } of recorded.values()) {
-    for (const [, c] of Object.values(notice).join(" ").matchAll(/([^\p{L}\p{M}\p{N}])[\p{L}\p{N}]{1,3}(?![\p{L}\p{N}])/gu)) before.add(c);
-  }
-  assert.ok(before.size > 20, `${before.size} characters read`);
-  const calls = mock(t, { others: 5, staff: 0 });
-  await searchNotices("Room #143", 2);
-  const where = calls[0].get("$where");
-  const missed = [...before].filter((c) => !where.includes(`like '%${c === "'" ? "''" : c === "_" ? "\\_" : c}143%'`));
-  assert.deepEqual(missed.sort(), ["<", "=", "\u00b0"], "left out: HTML tags, web addresses, degrees");
-});
-
 // Every distinct notice in the recorded answers.
 const recorded = new Map();
 {
   const dir = new URL("../eval/fixtures/", import.meta.url);
   const read = (v) => {
     if (typeof v === "string" && /^\s*[[{]/.test(v)) try { return read(JSON.parse(v)); } catch {}
-    if (v && typeof v === "object") { if (v.request_id) recorded.set(v.request_id, v); Object.values(v).forEach(read); }
+    if (v && typeof v === "object") { if (v.request_id && Object.keys(v).length > Object.keys(recorded.get(v.request_id) ?? {}).length) recorded.set(v.request_id, v); Object.values(v).forEach(read); }
   };
   for (const file of readdirSync(dir)) read(JSON.parse(readFileSync(new URL(file, dir), "utf8")));
 }
 
-/** NYC Open Data's part, done here on given notices: the request's own replace() and like, for the notices query. */
+/** NYC Open Data's part, done here on given notices, for the notices query: the request's own replace(),
+ * like, phrase order (newest first after it), limit and offset. */
 function cityAnswers(t, notices) {
   const unquote = (x) => x.replaceAll("''", "'");
+  const matches = (text, test) => [...test.matchAll(/like '%((?:[^']|'')*)%'/g)].some((m) => text.includes(unquote(m[1]).replace(/\\(.)/g, "$1")));
   t.mock.method(globalThis, "fetch", async (url) => {
     const p = new URL(String(url)).searchParams;
     assert.ok(!/<\/?[a-z]/i.test(String(url) + p), "NYC Open Data refuses whole tags (HTTP 403)");
     if (p.get("$where").startsWith("section_name='Changes in Personnel'")) return Response.json([]);
     const fields = [...p.get("$select").matchAll(/coalesce\((\w+),/g)].map((m) => m[1]);
     const changes = [...p.get("$select").matchAll(/,'((?:[^']|'')+)','([^']*)'\)/g)].map((m) => [unquote(m[1]), m[2]]);
-    const found = notices.filter((n) => {
-      const text = changes.reduce((s, [from, to]) => s.replaceAll(from, to), (" " + fields.map((f) => n[f] ?? "").join(" ")).toUpperCase());
-      return p.get("$where").split(" AND ").slice(1).every((group) =>
-        [...group.matchAll(/like '%((?:[^']|'')*)%'/g)].some((m) => text.includes(unquote(m[1]).replace(/\\(.)/g, "$1"))));
-    });
-    return Response.json(found);
+    const found = notices
+      .map((n) => [n, changes.reduce((s, [from, to]) => s.replaceAll(from, to), (" " + fields.map((f) => n[f] ?? "").join(" ~ ")).toUpperCase())])
+      .filter(([, text]) => p.get("$where").split(" AND ").slice(1).every((group) => matches(text, group)))
+      .map(([n, text]) => [n, matches(text, p.get("$order")) ? 1 : 0])
+      .sort(([a, x], [b, y]) => y - x || String(b.start_date ?? "").localeCompare(String(a.start_date ?? "")))
+      .map(([n]) => n);
+    return Response.json(found.slice(+p.get("$offset"), +p.get("$offset") + +p.get("$limit")));
   });
 }
 
@@ -166,5 +156,41 @@ test("a notice that seems to match only through rarer HTML is still listed, and 
     const { notices, searchNote } = await searchNotices(query);
     assert.deepEqual(notices.map((n) => n.request_id), [id], query);
     assert.match(searchNote, /^Every notice/, query);
+  }
+});
+
+test("a short word is found after every character that comes before one in the recorded notices, but not in an HTML tag", async (t) => {
+  const before = new Set();
+  for (const { our_text: _ours, ...notice } of recorded.values()) {
+    for (const [, c] of Object.values(notice).join(" ").matchAll(/([^\p{L}\p{M}\p{N}])[\p{L}\p{N}]{1,3}(?![\p{L}\p{N}])/gu)) before.add(c);
+  }
+  assert.ok(before.size > 20, `${before.size} characters read`);
+  cityAnswers(t, [...before].map((c) => ({ request_id: c, short_title: `Room x${c}143` })));
+  const { notices } = await searchNotices("Room 143", 100);
+  assert.deepEqual([...before].filter((c) => !notices.some((n) => n.request_id === c)).sort(), ["<", "=", "\u00b0"], "left out: HTML tags, web addresses, degrees");
+});
+
+test("a phrase comes first however its spaces are written, and does not run from one column into the next", async (t) => {
+  cityAnswers(t, [...recorded.values()].filter((n) => n.section_name !== "Changes in Personnel"));
+  const text = (n) => Object.entries(n).filter(([k]) => k !== "our_text").map(([, v]) => v).join(" ~ ").replace(/<[^>]*>|\s/g, " ").replace(/ +/g, " ");
+  for (const [query, id] of [["October 15", "20260930001"], ["October\u00a015", "20260930001"], ["Building systems", "20250522052"], ["Project No", "20040415016"]]) {
+    const ids = (await searchNotices(query, 500)).notices.map((n) => n.request_id);
+    const real = ids.filter((i) => new RegExp(query.replace(/\s/g, " "), "i").test(text(recorded.get(i))));
+    assert.ok(real.includes(id), query);
+    assert.deepEqual(ids.slice(0, real.length).sort(), real.sort(), `${query}: the notices with the phrase, and only they, come first`);
+  }
+});
+
+test("a name with the City's broken character is found as an answer shows it, and as people write it", async (t) => {
+  const calls = mock(t, { others: 0, staff: 0 });
+  await searchNotices("O\u2019Brien Pat", 2);
+  assert.match(calls[1].get("$select"), /'\u001a','-'\),'{4},'-'\) as our_text$/, "personnel listings too");
+  assert.match(calls[1].get("$where"), /like '%O-BRIEN%'/);
+  t.mock.restoreAll();
+  cityAnswers(t, [...recorded.values()].filter((n) => n.section_name !== "Changes in Personnel"));
+  for (const [query, id] of [["D\ufffdEmic Playground", "20261109005"], ["117\ufffd180", "20250530031"], ["D'Emic Playground", "20261109005"], ["D\u2019Emic Playground", "20261109005"], ["Public Law 117\ufffd180", "20250530031"], ["Public Law 117-180", "20250530031"]]) {
+    const { notices, searchNote } = await searchNotices(query, 100);
+    assert.ok(notices.some((n) => n.request_id === id), query);
+    assert.ok(!searchNote.split("Every notice")[0].includes(id), query);
   }
 });

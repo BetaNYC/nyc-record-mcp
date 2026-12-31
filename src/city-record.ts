@@ -267,23 +267,36 @@ const PERSONNEL_FIELDS = ["agency_name", "short_title", "section_name", "additio
 /** Our own computed column (the searched text, upper case); taken off the rows before they are answered. */
 const SEARCH_TEXT = "our_text";
 
-/** What is changed in the searched text only, never in a notice, because notices carry formatting code (HTML)
- * and SoQL has `replace` but no pattern replace (checked live 2026-12-30). First every `<` becomes `~`: NYC
- * Open Data answers HTTP 403 to a request with whole tags in it. Then <sup> goes, so that "174<sup>th</sup>"
- * is found as 174th, and so does the common code that holds a word someone would search: the first ten
- * notices for "Black owned" all matched `color:black`. onlyInHtml() names what rarer code matches. */
-const HTML_CODE: [string, string][] = [
+/** Changes made to the searched text only, never to a notice, so that one way of writing something finds
+ * the others. SoQL has `replace` but no pattern replace (checked live 2026-12-30). In this order:
+ * - every `<` becomes `~`: NYC Open Data answers HTTP 403 to a request with whole tags in it;
+ * - <sup> goes, so "174<sup>th</sup>" is 174th;
+ * - so does the common formatting code (HTML) that holds a word someone would search: the first ten notices
+ *   for "Black owned" all matched `color:black`. onlyInHtml() names what rarer code matches;
+ * - every space, tab or line break, however many, is one space;
+ * - an apostrophe, a dash and the City's broken character (U+001A, a lost quote or dash) are all `-`. */
+const NOTICE_CHANGES: [string, string][] = [
   ["<", "~"], ["~SUP>", ""], ["~/SUP>", ""],
   ...["'COLOR:BLACK", "PX SOLID BLACK", "'BACKGROUND-COLOR:WHITE", "'FONT-FAMILY:&QUOT;NEW CENTURY SCHOOLBOOK&QUOT;",
     "'FONT-FAMILY:TIMES NEW ROMAN,TIMES", "'FONT-FAMILY:", "'TEXT-ALIGN:CENTER", "~/SPAN>", "~STRONG>", "~/STRONG>",
+    "&NBSP;", "\u00a0", "\t", "\r", "\n",
   ].map((code): [string, string] => [code, " "]),
+  [" ".repeat(9), " "], ["   ", " "], ["  ", " "], ["  ", " "], ["&AMP;", "&"],
+  ...["&RSQUO;", "\u001a", "'", "\u2018", "\u2019", "\u2013", "\u2014"].map((mark): [string, string] => [mark, "-"]),
 ];
+/** The only ones a Changes in Personnel listing needs (checked on all 985,239, 2026-12-30). */
+const PERSONNEL_CHANGES: [string, string][] = [["\t", " "], ["\u001a", "-"], ["'", "-"]];
 
-/** The searched text as one SoQL expression, upper case. */
-const searchText = (fields: string[]): string => {
-  const text = `upper(' ' || ${fields.map((f) => `coalesce(${f},'')`).join(" || ' ' || ")})`;
-  return fields === NOTICE_FIELDS ? HTML_CODE.reduce((t, [code, to]) => `replace(${t},'${soqlString(code)}','${to}')`, text) : text;
-};
+/** The searched text as one SoQL expression, upper case. ` ~ ` between the columns keeps a phrase from
+ * running from the end of one into the next. */
+const searchText = (fields: string[]): string =>
+  (fields === NOTICE_FIELDS ? NOTICE_CHANGES : PERSONNEL_CHANGES).reduce(
+    (text, [from, to]) => `replace(${text},'${soqlString(from)}','${to}')`,
+    `upper(' ' || ${fields.map((f) => `coalesce(${f},'')`).join(" || ' ~ ' || ")})`
+  );
+
+/** The same for what was typed. U+FFFD is how an answer shows the broken character. */
+const plain = (typed: string): string => typed.replace(/['\u2018\u2019\u2013\u2014\u001a\ufffd]/g, "-").replaceAll("<", "~");
 
 /** The words of a query, upper case, without quotation marks or the punctuation around each word. A `%`
  * or `_` stays: "100% construction" must not find every 100. */
@@ -294,25 +307,25 @@ export function searchWords(query: string): string[] {
 
 /** Text for inside a `like` pattern: `%` and `_` typed in a search mean themselves (`\\%` checked live
  * 2026-12-30), so "OP_N DATA" does not find "OPEN DATA". */
-const likeText = (s: string): string => soqlString(s.replace(/[\\%_]/g, "\\$&"));
+const likeText = (s: string): string => soqlString(plain(s).replace(/[\\%_]/g, "\\$&"));
 
-/** What can stand before a word: every such character found before a short word in the 501 notices of
- * eval/fixtures (2026-12-30), and the usual punctuation. \u00a0 is the City's non-breaking space and \u001a its
- * broken dashes and quotes. Not `<`: "Li Wu" would match the HTML tag <li> of any list. */
-const WORD_STARTS = [..." \n\r\t\u00a0\u001a(>/-,;:.$@#+&*)?![_`'\"\u00a7\u2018\u2019\u201c\u201d\u2013\u2014\u2022"];
+/** What can stand before a word, after the changes above: every such character found before a short word in
+ * the 501 notices of eval/fixtures (2026-12-30), and the usual punctuation. Not `~`, which was `<`: "Li Wu"
+ * would match the HTML tag <li> of any list. */
+const WORD_STARTS = [...' -(>/,;:.$@#+&*)?![_`"\u00a7\u201c\u201d\u2022'];
 
 const singular = (word: string): string => (word.length > 4 ? word.replace(/['\u2019]S$|(?<=[^S])S$/, "") : word);
 
-/** Formatting tags and character codes. Only known ones: "AT&T; renewal" and "<bids@example.com>" are text. */
-const HTML_TAG = /<\/?(?:a|b|br|col|colgroup|div|em|font|h[1-6]|hr|i|img|li|ol|p|s|span|strike|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|u|ul)(?:\s+[\w:-]+\s*=[^<>]*)?\s*\/?>/gi;
-const HTML_ENTITY = /&(?:#\d+|#x[\da-f]+|nbsp|quot|lt|gt|apos|[lr][sd]quo|[nm]dash|bull|sect|hellip|middot);/gi;
+/** What is left of formatting tags and character codes in the searched text. Only known ones: "AT&T; renewal"
+ * and "<bids@example.com>" are text. */
+const HTML_LEFT =
+  /~\/?(?:A|B|BR|COL|COLGROUP|DIV|EM|FONT|H[1-6]|HR|I|IMG|LI|OL|P|S|SPAN|STRIKE|STRONG|SUB|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|U|UL)(?:\s+[\w:-]+\s*=[^~>]*)?\s*\/?>|&(?:#\d+|#X[\dA-F]+|QUOT|LT|GT|APOS|[LR][SD]QUO|[NM]DASH|BULL|SECT|HELLIP|MIDDOT);/g;
 
 /** True when a notice seems to match only through its HTML. Dropping the row here would break paging, so
- * the answer names these notices instead. Same word rules as wordTest. */
+ * the answer names these notices instead. Same text and word rules as the search. */
 function onlyInHtml(notice: CityRecordNotice, words: string[]): boolean {
-  const read = NOTICE_FIELDS.map((f) => String(notice[f] ?? "")).join(" ").replace(/<\/?sup>/gi, "").replace(HTML_TAG, " ").replace(HTML_ENTITY, " ").replace(/&amp;/gi, "&");
-  const text = ` ${read}`.toUpperCase();
-  return !words.map(singular).every((w) => (w.length > 3 ? text.includes(w) : WORD_STARTS.some((before) => text.includes(before + w))));
+  const text = NOTICE_CHANGES.reduce((t, [from, to]) => t.replaceAll(from, to), ` ${NOTICE_FIELDS.map((f) => notice[f] ?? "").join(" ~ ")}`.toUpperCase()).replace(HTML_LEFT, " ");
+  return !words.map((w) => plain(singular(w))).every((w) => (w.length > 3 ? text.includes(w) : WORD_STARTS.some((before) => text.includes(before + w))));
 }
 
 /** All the words' tests. The plain ones go first: they rule out most rows before the word-start
@@ -335,7 +348,7 @@ function wordTest(word: string): string {
 }
 
 /**
- * One word goes to Socrata's full-text search ($q). Several words do not (#43): $q took 49 s for
+ * One word goes to Socrata's full-text search ($q), unless it has the U+FFFD an answer shows for a broken character. Several words do not (#43): $q took 49 s for
  * "open data" on 2026-12-30 and over 60 s for "City Environmental Quality Review Fee", in NYC Open
  * Data and not here, and it matches the words anywhere, so notices about neither came first.
  * Instead `like` asks for every word, in two steps. First every notice that is not a Changes in
@@ -345,9 +358,9 @@ function wordTest(word: string): string {
  */
 export async function searchNotices(query: string, limit = 25, offset = 0): Promise<NoticePage> {
   const words = searchWords(query);
-  if (words.length < 2) return page({ q: query, order: "start_date DESC" }, limit, offset);
+  if (words.length < 2 && !query.includes("\ufffd")) return page({ q: query, order: "start_date DESC" }, limit, offset);
   const deadline = clock.now() + CALL_BUDGET_MS;
-  const phrase = likeText(query.toUpperCase().replace(/["\u201c\u201d]/g, " ").trim().replace(/\s+/g, " ").replaceAll("<", "~"));
+  const phrase = likeText(query.toUpperCase().replace(/["\u201c\u201d]/g, " ").trim().replace(/\s+/g, " "));
   const search = async (section: string, fields: string[], plurals: boolean, order: string, n: number, skip: number) => {
     const found = await page(
       {
