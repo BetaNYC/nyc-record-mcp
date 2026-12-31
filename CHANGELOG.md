@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   SDK's web-server parts (hono, proxy-addr, qs, ip-address and others). This server talks over stdio and never
   starts a web server, so they could not be reached here. One warning is left, for zod 3: it is about very large
   lists checked against a size limit, and no tool here takes a list.
+  `@hono/node-server` is held at 2.1.13, because 2.2.0 asks for Node 22.12 and this server is tested on Node 20.
 
 ## [2.2.0] - 2026-12-29
 
