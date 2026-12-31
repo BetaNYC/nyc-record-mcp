@@ -267,26 +267,28 @@ const PERSONNEL_FIELDS = ["agency_name", "short_title", "section_name", "additio
 /** Our own computed column (the searched text, upper case); taken off the rows before they are answered. */
 const SEARCH_TEXT = "our_text";
 
-/** The common formatting code (HTML) in notices that holds a word someone would search: on 2026-12-30 the
- * first ten notices for "Black owned" all matched `color:black`. Taken out of the searched text only, never
- * out of a notice. Each piece has a mark (a quote, `>` or PX) that readers' text does not put there. SoQL has
- * `replace` but no pattern replace (checked live), so rarer code stays in, and onlyInHtml() names what it
- * matches. No `<`: NYC Open Data answered HTTP 403 to a request with whole tags in it. */
-const HTML_CODE = [
-  "'COLOR:BLACK", "PX SOLID BLACK", "'BACKGROUND-COLOR:WHITE", "'FONT-FAMILY:&QUOT;NEW CENTURY SCHOOLBOOK&QUOT;",
-  "'FONT-FAMILY:TIMES NEW ROMAN,TIMES", "'FONT-FAMILY:", "'TEXT-ALIGN:CENTER", "/SPAN>", "STRONG>",
+/** What is changed in the searched text only, never in a notice, because notices carry formatting code (HTML)
+ * and SoQL has `replace` but no pattern replace (checked live 2026-12-30). First every `<` becomes `~`: NYC
+ * Open Data answers HTTP 403 to a request with whole tags in it. Then <sup> goes, so that "174<sup>th</sup>"
+ * is found as 174th, and so does the common code that holds a word someone would search: the first ten
+ * notices for "Black owned" all matched `color:black`. onlyInHtml() names what rarer code matches. */
+const HTML_CODE: [string, string][] = [
+  ["<", "~"], ["~SUP>", ""], ["~/SUP>", ""],
+  ...["'COLOR:BLACK", "PX SOLID BLACK", "'BACKGROUND-COLOR:WHITE", "'FONT-FAMILY:&QUOT;NEW CENTURY SCHOOLBOOK&QUOT;",
+    "'FONT-FAMILY:TIMES NEW ROMAN,TIMES", "'FONT-FAMILY:", "'TEXT-ALIGN:CENTER", "~/SPAN>", "~STRONG>", "~/STRONG>",
+  ].map((code): [string, string] => [code, " "]),
 ];
 
 /** The searched text as one SoQL expression, upper case. */
 const searchText = (fields: string[]): string => {
   const text = `upper(' ' || ${fields.map((f) => `coalesce(${f},'')`).join(" || ' ' || ")})`;
-  return fields === NOTICE_FIELDS ? HTML_CODE.reduce((t, code) => `replace(${t},'${soqlString(code)}',' ')`, text) : text;
+  return fields === NOTICE_FIELDS ? HTML_CODE.reduce((t, [code, to]) => `replace(${t},'${soqlString(code)}','${to}')`, text) : text;
 };
 
 /** The words of a query, upper case, without quotation marks or the punctuation around each word. A `%`
  * or `_` stays: "100% construction" must not find every 100. */
 export function searchWords(query: string): string[] {
-  const words = query.toUpperCase().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}%_]+|[^\p{L}\p{N}%_]+$/gu, "")).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  const words = query.toUpperCase().split(/[\s<]+/).map((w) => w.replace(/^[^\p{L}\p{N}%_]+|[^\p{L}\p{N}%_]+$/gu, "")).filter((w) => /[\p{L}\p{N}]/u.test(w));
   return [...new Set(words)];
 }
 
@@ -301,12 +303,14 @@ const WORD_STARTS = [..." \n\r\t\u00a0\u001a(>/-,;:.$@#+&*)?![_`'\"\u00a7\u2018\
 
 const singular = (word: string): string => (word.length > 4 ? word.replace(/['\u2019]S$|(?<=[^S])S$/, "") : word);
 
-/** True when a notice matches only through its HTML ("Black owned" matched `color:black` in a notice about
- * life jackets). HTML_CODE takes out the common code before the search; for the rest, dropping the row here
- * would break paging, so the answer names these notices instead. Same word rules as wordTest. */
+/** Formatting tags and character codes. Only known ones: "AT&T; renewal" and "<bids@example.com>" are text. */
+const HTML_TAG = /<\/?(?:a|b|br|col|colgroup|div|em|font|h[1-6]|hr|i|img|li|ol|p|s|span|strike|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|u|ul)(?:\s+[\w:-]+\s*=[^<>]*)?\s*\/?>/gi;
+const HTML_ENTITY = /&(?:#\d+|#x[\da-f]+|nbsp|quot|lt|gt|apos|[lr][sd]quo|[nm]dash|bull|sect|hellip|middot);/gi;
+
+/** True when a notice seems to match only through its HTML. Dropping the row here would break paging, so
+ * the answer names these notices instead. Same word rules as wordTest. */
 function onlyInHtml(notice: CityRecordNotice, words: string[]): boolean {
-  const fields = notice as Record<string, unknown>;
-  const read = NOTICE_FIELDS.map((f) => String(fields[f] ?? "").replace(/<\/?[a-z][^>]*>|&#?\w+;/gi, " ")).join(" ");
+  const read = NOTICE_FIELDS.map((f) => String(notice[f] ?? "")).join(" ").replace(/<\/?sup>/gi, "").replace(HTML_TAG, " ").replace(HTML_ENTITY, " ").replace(/&amp;/gi, "&");
   const text = ` ${read}`.toUpperCase();
   return !words.map(singular).every((w) => (w.length > 3 ? text.includes(w) : WORD_STARTS.some((before) => text.includes(before + w))));
 }
@@ -343,7 +347,7 @@ export async function searchNotices(query: string, limit = 25, offset = 0): Prom
   const words = searchWords(query);
   if (words.length < 2) return page({ q: query, order: "start_date DESC" }, limit, offset);
   const deadline = clock.now() + CALL_BUDGET_MS;
-  const phrase = likeText(query.toUpperCase().replace(/["\u201c\u201d]/g, " ").trim().replace(/\s+/g, " "));
+  const phrase = likeText(query.toUpperCase().replace(/["\u201c\u201d]/g, " ").trim().replace(/\s+/g, " ").replaceAll("<", "~"));
   const search = async (section: string, fields: string[], plurals: boolean, order: string, n: number, skip: number) => {
     const found = await page(
       {
@@ -363,7 +367,7 @@ export async function searchNotices(query: string, limit = 25, offset = 0): Prom
   const first = await search(NOT_PERSONNEL, NOTICE_FIELDS, true, order, limit, offset);
   const hidden = first.notices.filter((n) => onlyInHtml(n, words)).map((n) => n.request_id);
   const searchNote =
-    (hidden.length ? `Do not count these as about the search: they match only through formatting code (HTML) in their text, not words a reader sees: ${hidden.join(", ")}. ` : "") +
+    (hidden.length ? `These seem to match only through formatting code (HTML) in their text, not words a reader sees, so check them before counting them as about the search: ${hidden.join(", ")}. ` : "") +
     "Every notice here has every word of the search; a word can match inside a longer word, and a plural can match its singular. Notices with the exact phrase come first, then the rest, each newest first. Changes in Personnel listings come after all other notices, newest first, with no exact-phrase order.";
   if (first.more) return { ...first, searchNote: `${searchNote} This page did not reach them.` };
 

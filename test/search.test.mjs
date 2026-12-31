@@ -114,27 +114,64 @@ test("a short word is found after every character that comes before one in the r
   assert.deepEqual(missed.sort(), ["<", "=", "\u00b0"], "left out: HTML tags, web addresses, degrees");
 });
 
-test("a notice that matches only through its HTML is still listed, and the answer names it", async (t) => {
-  const recorded = new Map();
+// Every distinct notice in the recorded answers.
+const recorded = new Map();
+{
   const dir = new URL("../eval/fixtures/", import.meta.url);
   const read = (v) => {
     if (typeof v === "string" && /^\s*[[{]/.test(v)) try { return read(JSON.parse(v)); } catch {}
     if (v && typeof v === "object") { if (v.request_id) recorded.set(v.request_id, v); Object.values(v).forEach(read); }
   };
   for (const file of readdirSync(dir)) read(JSON.parse(readFileSync(new URL(file, dir), "utf8")));
-  const real = { request_id: "REAL", short_title: "Black-owned family planning spa meeting contractors", additional_description_1: "<p style='color:black'>x</p>" };
+}
+
+/** NYC Open Data's part, done here on given notices: the request's own replace() and like, for the notices query. */
+function cityAnswers(t, notices) {
+  const unquote = (x) => x.replaceAll("''", "'");
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const p = new URL(String(url)).searchParams;
+    assert.ok(!/<\/?[a-z]/i.test(String(url) + p), "NYC Open Data refuses whole tags (HTTP 403)");
+    if (p.get("$where").startsWith("section_name='Changes in Personnel'")) return Response.json([]);
+    const fields = [...p.get("$select").matchAll(/coalesce\((\w+),/g)].map((m) => m[1]);
+    const changes = [...p.get("$select").matchAll(/,'((?:[^']|'')+)','([^']*)'\)/g)].map((m) => [unquote(m[1]), m[2]]);
+    const found = notices.filter((n) => {
+      const text = changes.reduce((s, [from, to]) => s.replaceAll(from, to), (" " + fields.map((f) => n[f] ?? "").join(" ")).toUpperCase());
+      return p.get("$where").split(" AND ").slice(1).every((group) =>
+        [...group.matchAll(/like '%((?:[^']|'')*)%'/g)].some((m) => text.includes(unquote(m[1]).replace(/\\(.)/g, "$1"))));
+    });
+    return Response.json(found);
+  });
+}
+
+test("HTML in a notice does not hide its words or count as words", async (t) => {
+  cityAnswers(t, [...recorded.values()].filter((n) => n.section_name !== "Changes in Personnel"));
+  for (const [query, id] of [["501 West 174th Street", "20261211020"], ["201A East 124th Street", "20261211015"], ["1310 46th Street", "20261211004"], ["Training Room #143", "20260819019"], ["HHC Woodhull", "20100201006"]]) {
+    const { notices, searchNote } = await searchNotices(query, 500);
+    assert.ok(notices.some((n) => n.request_id === id), `${query} finds ${id}`);
+    assert.ok(!searchNote.split("Every notice")[0].includes(id), `${id} is a real match for ${query}`);
+  }
   for (const [query, id] of [["Black owned", "20261214002"], ["family planning", "20260819019"], ["spa meeting", "20260819019"]]) {
-    t.mock.method(globalThis, "fetch", async () => Response.json([recorded.get(id), real, { ...real, request_id: "REAL2" }]));
-    const { notices, searchNote } = await searchNotices(query, 2);
-    // The City's `replace`, done here: the common code is gone from the searched text, the reader's words are not.
-    const pieces = [...new URL(fetch.mock.calls[0].arguments[0]).searchParams.get("$select").matchAll(/,'((?:[^']|'')+)',' '\)/g)].map((m) => m[1].replaceAll("''", "'"));
-    assert.equal(pieces.length, 9);
-    const text = pieces.reduce((s, piece) => s.replaceAll(piece, " "), " " + Object.values(recorded.get(id)).join(" ").toUpperCase());
-    const [gone] = { "Black owned": ["BLACK"], "family planning": ["FAMILY"], "spa meeting": ["/SPA"] }[query];
-    assert.ok(!text.includes(gone), `${gone} is still in the searched text of ${id}`);
-    assert.ok(pieces.every((piece) => !piece.includes("<")), "NYC Open Data refuses whole tags (HTTP 403)");
-    assert.deepEqual(notices.map((n) => n.request_id), [id, "REAL"], "nothing is dropped");
-    assert.match(searchNote, new RegExp(`^Do not count these as about the search: .* reader sees: ${id}\\. Every notice`), query);
-    t.mock.restoreAll();
+    const { notices } = await searchNotices(query, 500);
+    assert.ok(!notices.some((n) => n.request_id === id), `${query} does not find ${id}`);
+  }
+});
+
+test("a notice that seems to match only through rarer HTML is still listed, and named; plain text is not taken for HTML", async (t) => {
+  const rows = [
+    { request_id: "RARE", short_title: "Owned", additional_description_1: "<p style='border:thin dashed black'>x</p>" },
+    { request_id: "REAL", short_title: "Black-owned" },
+    { request_id: "ATT", short_title: "Telecom contract with AT&T; renewal" },
+    { request_id: "RD", short_title: "R&D; Technology projects" },
+    { request_id: "MAIL", short_title: "Request for construction", contact_name: "Procurement <bids@example.com>" },
+    { request_id: "NEIL", short_title: "Award", contact_name: "<Neil Armstrong>" },
+  ];
+  cityAnswers(t, rows);
+  const black = await searchNotices("Black owned");
+  assert.deepEqual(black.notices.map((n) => n.request_id), ["RARE", "REAL"], "nothing is dropped");
+  assert.match(black.searchNote, /^These seem to match only .* about the search: RARE\. Every notice/);
+  for (const [query, id] of [["AT&T renewal", "ATT"], ["R&D technology", "RD"], ["bids@example.com construction", "MAIL"], ["Neil Armstrong", "NEIL"]]) {
+    const { notices, searchNote } = await searchNotices(query);
+    assert.deepEqual(notices.map((n) => n.request_id), [id], query);
+    assert.match(searchNote, /^Every notice/, query);
   }
 });
