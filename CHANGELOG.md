@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   notices with the exact phrase come first, then the rest, each newest first, and Changes in Personnel listings
   come last. The same searches took 1 to 9 s; one that has to read the personnel
   listings, such as a rare name, took 1 to 54 s and once ran out of time at 60 s, where full-text search gave no answer in 30 s. A new `search_note` says how the notices are ordered, and
-  names any notice that matches only through formatting code (HTML) in its text. One-word
+  names any notice that matches only through formatting code (HTML) in its text; the common code is left out of the search. One-word
   searches are as before.
 - **Broken control characters are marked** (#43), in every tool. The dataset has U+001A where a dash, a curly quote
   or another character was lost. Each now shows as U+FFFD (`�`), `broken_characters` counts them, and the

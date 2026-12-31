@@ -126,6 +126,13 @@ test("a notice that matches only through its HTML is still listed, and the answe
   for (const [query, id] of [["Black owned", "20261214002"], ["family planning", "20260819019"], ["spa meeting", "20260819019"]]) {
     t.mock.method(globalThis, "fetch", async () => Response.json([recorded.get(id), real, { ...real, request_id: "REAL2" }]));
     const { notices, searchNote } = await searchNotices(query, 2);
+    // The City's `replace`, done here: the common code is gone from the searched text, the reader's words are not.
+    const pieces = [...new URL(fetch.mock.calls[0].arguments[0]).searchParams.get("$select").matchAll(/,'((?:[^']|'')+)',' '\)/g)].map((m) => m[1].replaceAll("''", "'"));
+    assert.equal(pieces.length, 9);
+    const text = pieces.reduce((s, piece) => s.replaceAll(piece, " "), " " + Object.values(recorded.get(id)).join(" ").toUpperCase());
+    const [gone] = { "Black owned": ["BLACK"], "family planning": ["FAMILY"], "spa meeting": ["/SPA"] }[query];
+    assert.ok(!text.includes(gone), `${gone} is still in the searched text of ${id}`);
+    assert.ok(pieces.every((piece) => !piece.includes("<")), "NYC Open Data refuses whole tags (HTTP 403)");
     assert.deepEqual(notices.map((n) => n.request_id), [id, "REAL"], "nothing is dropped");
     assert.match(searchNote, new RegExp(`^Do not count these as about the search: .* reader sees: ${id}\\. Every notice`), query);
     t.mock.restoreAll();

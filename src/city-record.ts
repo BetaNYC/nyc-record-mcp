@@ -267,8 +267,21 @@ const PERSONNEL_FIELDS = ["agency_name", "short_title", "section_name", "additio
 /** Our own computed column (the searched text, upper case); taken off the rows before they are answered. */
 const SEARCH_TEXT = "our_text";
 
+/** The common formatting code (HTML) in notices that holds a word someone would search: on 2026-12-30 the
+ * first ten notices for "Black owned" all matched `color:black`. Taken out of the searched text only, never
+ * out of a notice. Each piece has a mark (a quote, `>` or PX) that readers' text does not put there. SoQL has
+ * `replace` but no pattern replace (checked live), so rarer code stays in, and onlyInHtml() names what it
+ * matches. No `<`: NYC Open Data answered HTTP 403 to a request with whole tags in it. */
+const HTML_CODE = [
+  "'COLOR:BLACK", "PX SOLID BLACK", "'BACKGROUND-COLOR:WHITE", "'FONT-FAMILY:&QUOT;NEW CENTURY SCHOOLBOOK&QUOT;",
+  "'FONT-FAMILY:TIMES NEW ROMAN,TIMES", "'FONT-FAMILY:", "'TEXT-ALIGN:CENTER", "/SPAN>", "STRONG>",
+];
+
 /** The searched text as one SoQL expression, upper case. */
-const searchText = (fields: string[]): string => `upper(' ' || ${fields.map((f) => `coalesce(${f},'')`).join(" || ' ' || ")})`;
+const searchText = (fields: string[]): string => {
+  const text = `upper(' ' || ${fields.map((f) => `coalesce(${f},'')`).join(" || ' ' || ")})`;
+  return fields === NOTICE_FIELDS ? HTML_CODE.reduce((t, code) => `replace(${t},'${soqlString(code)}',' ')`, text) : text;
+};
 
 /** The words of a query, upper case, without quotation marks or the punctuation around each word. A `%`
  * or `_` stays: "100% construction" must not find every 100. */
@@ -289,8 +302,8 @@ const WORD_STARTS = [..." \n\r\t\u00a0\u001a(>/-,;:.$@#+&*)?![_`'\"\u00a7\u2018\
 const singular = (word: string): string => (word.length > 4 ? word.replace(/['\u2019]S$|(?<=[^S])S$/, "") : word);
 
 /** True when a notice matches only through its HTML ("Black owned" matched `color:black` in a notice about
- * life jackets). SoQL cannot take tags out of the text, and dropping the row here would break paging, so
- * the answer names these notices instead. Same word rules as wordTest. */
+ * life jackets). HTML_CODE takes out the common code before the search; for the rest, dropping the row here
+ * would break paging, so the answer names these notices instead. Same word rules as wordTest. */
 function onlyInHtml(notice: CityRecordNotice, words: string[]): boolean {
   const fields = notice as Record<string, unknown>;
   const read = NOTICE_FIELDS.map((f) => String(fields[f] ?? "").replace(/<\/?[a-z][^>]*>|&#?\w+;/gi, " ")).join(" ");
