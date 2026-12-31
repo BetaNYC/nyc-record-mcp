@@ -1,5 +1,7 @@
 # nyc-record-mcp
 
+[![npm version](https://img.shields.io/npm/v/%40betanyc%2Fnyc-record-mcp)](https://www.npmjs.com/package/@betanyc/nyc-record-mcp)
+
 An [MCP (Model Context Protocol)](https://modelcontextprotocol.io/) server for NYC City Record notices, powered by the [NYC Open Data](https://data.cityofnewyork.us/City-Government/City-Record-Online/dg92-zbpx) dataset.
 
 The City Record is the official publication of the City of New York — procurement solicitations, contract awards, public hearings, and agency notices, all in one place.
@@ -134,6 +136,8 @@ get_procurement_notices(limit=100)
 
 ### `get_public_hearings`
 
+Newest posted first, not in order of the event date, so this is not a list of upcoming hearings: read each notice's `event_date`.
+
 Returns recent public hearings, public comment periods and agency meetings: every notice of type Public Hearings, Public Comment or Meeting, and those of the generic type Notice that are public comment on contract awards or whose title or description says hearing, comment or meeting. Other generic notices (Local Law 63 contract notices, advance payment notices, executive orders, proclamations and similar) are left out; `get_notices_by_type("Notice")` lists them all.
 
 | Parameter | Type | Required | Default | Description |
@@ -234,7 +238,7 @@ search_notices("technology")    → filter by topic to narrow scope
 ### Monitor a specific agency's procurement activity
 
 ```
-get_notices_by_agency("DOITT")           → all recent notices
+get_notices_by_agency("Parks")           → all recent notices
 get_notices_by_type("Solicitation")      → open bids from any agency
 ```
 

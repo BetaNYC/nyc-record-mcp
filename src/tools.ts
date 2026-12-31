@@ -188,7 +188,7 @@ const DOMAIN_TOOLS: Tool[] = [
   {
     name: "get_public_hearings",
     description:
-      "Get recent public hearings, public comment periods, and agency meetings from the City Record.",
+      "Newest public hearing, comment and meeting notices, plus general notices that mention one. Sorted by date posted, not event date, so not a list of upcoming hearings; read event_date.",
     inputSchema: {
       type: "object",
       properties: {

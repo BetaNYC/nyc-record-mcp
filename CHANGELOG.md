@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`get_public_hearings` says what it returns** (#41): notices newest posted first, general notices that mention a
+  hearing, comment or meeting included, not sorted by event date and not a list of upcoming hearings.
+- README: an npm version badge (#1), and an agency example that matched nothing (`DOITT`, an acronym).
+
 ### Security
 
 - Updated the packages this server installs (`npm audit fix`, lock file only). The warnings were in the MCP
