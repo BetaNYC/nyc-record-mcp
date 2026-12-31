@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.3.0] - Unreleased
 
 ### Added
 
@@ -19,6 +19,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`search_notices` with several words is faster and finds the phrase** (#43). The time went to NYC Open Data's
+  full-text search, not to this server: on 2026-12-30 it took 49 s for "open data", and it had timed out at 60 s
+  for "City Environmental Quality Review Fee". It also matched the words anywhere. Now every word must appear,
+  notices with the exact phrase come first, then the rest, each newest first, and Changes in Personnel listings
+  come last. The same searches took 1 to 13 s. A new `search_note` says how the notices are ordered. One-word
+  searches are as before.
+- **Broken control characters are marked** (#43), in every tool. The dataset has U+001A where a dash, a curly quote
+  or another character was lost. Each now shows as U+FFFD (`�`), `broken_characters` counts them, and the
+  answer's Source line says BetaNYC modified the data. They are not taken out: "07/01/2010" and "06/30/2011" would
+  join into one number. Because of this change, `about_data` now says BetaNYC modifies the data of all seven tools.
+- Eval Q02 replays a real answer, not a recorded timeout (#42): 13 of 13.
 - **`get_public_hearings` says what it returns** (#41): notices newest posted first, general notices that mention a
   hearing, comment or meeting included, not sorted by event date and not a list of upcoming hearings.
 - README: an npm version badge (#1), and an agency example that matched nothing (`DOITT`, an acronym).

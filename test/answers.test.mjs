@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { TOOLS, callTool, parseToolArgs, OPEN_SOLICITATIONS_CHANGES, ANSWER_GUIDE, betanyc } from "../dist/tools.js";
+import { TOOLS, callTool, parseToolArgs, OPEN_SOLICITATIONS_CHANGES, ANSWER_GUIDE, MARKED, betanyc } from "../dist/tools.js";
 import { SOURCE, noticeLink } from "../dist/city-record.js";
 
 const FIXTURE = Array.from({ length: 500 }, (_, i) => ({
@@ -199,7 +199,7 @@ test("get_notices_by_date_range refuses impossible dates and a start after the e
 // Review of #33: get_open_solicitations' answer must not read like the untouched record. Its
 // source object and Source line say what about_data says for it (DATA-SOURCES.json
 // "open-solicitations"); the other six tools keep the plain source.
-test("get_open_solicitations says BetaNYC modified the data, in about_data's words; the other six do not", async (t) => {
+test("get_open_solicitations says BetaNYC modified the data, in about_data's words; the other six, with no broken character, do not", async (t) => {
   mockDataset(t);
   const ds = JSON.parse(readFileSync(new URL("../DATA-SOURCES.json", import.meta.url), "utf8")).sources;
   const entry = ds.find((s) => s.id === "open-solicitations");
@@ -212,7 +212,7 @@ test("get_open_solicitations says BetaNYC modified the data, in about_data's wor
       assert.match(line, /^BetaNYC modified this data: left some records out and reshaped it\. This copy should not be considered the official record\. Fetched from the source for this answer at .*\. Official record \(link to the whole dataset\): City Record Online \(NYC Department of Citywide Administrative Services\), https:\/\/data\.cityofnewyork\.us\/d\/dg92-zbpx$/);
       // The same words about_data gives for this tool.
       const about = betanyc.call("about_data", { topic: "get_open_solicitations" }).content[0].text;
-      assert.ok(about.includes("BetaNYC modified this data: left some records out and reshaped it. This copy should not be considered the official record."));
+      assert.ok(about.includes("BetaNYC modified this data: left some records out, reshaped it, and cleaned it. This copy should not be considered the official record."));
     } else {
       assert.equal(body.source.changed_by_betanyc, undefined, name);
       assert.match(line, /^Source: City Record Online /, name);
@@ -241,7 +241,7 @@ test("the six unchanged tools pass the City's rows through untouched, in the ord
 // exactly as NYC Open Data publishes them; the open list is BetaNYC's arrangement.
 test("the answer guide says which tools give the notices as published, and that the open list is arranged", () => {
   assert.doesNotMatch(ANSWER_GUIDE, /the notices exactly as NYC Open Data publishes them, and source/);
-  assert.match(ANSWER_GUIDE, /Six tools give the notices exactly as published; get_open_solicitations is BetaNYC's arrangement, not the official record/);
+  assert.match(ANSWER_GUIDE, /Six tools give the notices as published, except that a broken control character is shown as \uFFFD; get_open_solicitations is BetaNYC's arrangement, not the official record/);
 });
 
 // #52: an assistant gave the dataset's link as the notice's. Every tool that returns notices gives
@@ -262,4 +262,20 @@ test("a Changes in Personnel listing, which has no City Record page, links to it
   for (const bad of [undefined, null, "", "x/../y", "2026 1"]) assert.equal(noticeLink(bad), null);
   mockDataset(t, [{ short_title: "no id" }]);
   assert.deepEqual(parse(await callTool("search_notices", { query: "parks" })).body.notices, [{ short_title: "no id" }]);
+});
+
+// #43: the dataset has U+001A where a dash or a curly quote was lost. Taking it out would join
+// "07/01/2010" and "06/30/2011" into one wrong number, so it is marked, and the answer says so.
+test("a broken control character is marked, never dropped, and the answer says BetaNYC did it", async (t) => {
+  const row = { ...FIXTURE[0], due_date: "2099-01-01T00:00:00.000", short_title: "Term 07/01/2010\u001a06/30/2011", additional_description_1: "the firm\u0019s\ttab\r\nline \u2013 dash" };
+  mockDataset(t, [row, FIXTURE[1]]);
+  for (const [name, args] of Object.entries(CALLS)) {
+    const { body, line } = parse(await callTool(name, args));
+    const n = body.notices.find((x) => x.request_id === row.request_id);
+    assert.equal(n.short_title, "Term 07/01/2010\uFFFD06/30/2011", name);
+    assert.equal(n.additional_description_1, "the firm\uFFFDs\ttab\r\nline \u2013 dash", `${name}: tabs, line breaks and real dashes stay`);
+    assert.match(body.broken_characters, /^2 control character\(s\).*BetaNYC marked them/, name);
+    assert.ok(body.source.changed_by_betanyc.detail.endsWith(MARKED), name);
+    assert.match(line, /^BetaNYC modified this data: /, name);
+  }
 });

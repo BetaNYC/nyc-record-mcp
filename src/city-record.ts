@@ -224,6 +224,8 @@ export interface NoticePage {
   notices: CityRecordNotice[];
   offset: number;
   more: boolean;
+  /** How a search of several words matched and ordered its notices, and anything it could not search. */
+  searchNote?: string;
 }
 
 /**
@@ -233,7 +235,7 @@ export interface NoticePage {
  * (https://dev.socrata.com/docs/queries/order, https://dev.socrata.com/docs/queries/offset).
  */
 async function page(
-  query: { where?: string; q?: string; order: string },
+  query: { select?: string; where?: string; q?: string; order: string; timeoutMs?: number },
   limit: number,
   offset: number,
   deadline?: number
@@ -243,14 +245,98 @@ async function page(
     $limit: String(limit + 1),
     $offset: String(offset),
   };
+  if (query.select) params.$select = query.select;
   if (query.where) params.$where = query.where;
   if (query.q) params.$q = query.q;
-  const rows = await sodaFetch(params, query.q ? SEARCH_TIMEOUT_MS : REQUEST_TIMEOUT_MS, deadline);
+  const rows = await sodaFetch(params, query.timeoutMs ?? (query.q ? SEARCH_TIMEOUT_MS : REQUEST_TIMEOUT_MS), deadline);
   return { notices: rows.slice(0, limit), offset, more: rows.length > limit };
 }
 
-export function searchNotices(query: string, limit = 25, offset = 0): Promise<NoticePage> {
-  return page({ q: query, order: "start_date DESC" }, limit, offset);
+/** The columns a search of several words reads: every text column a reader would search by. Not
+ * printout_1 to 3, the print edition's copy of the same notice. */
+const NOTICE_FIELDS = [
+  "agency_name", "short_title", "type_of_notice_description", "section_name", "category_description",
+  "selection_method_description", "special_case_reason_description", "pin", "additional_description_1",
+  "additional_description_2", "additional_description_3", "other_info_1", "other_info_2", "other_info_3",
+  "vendor_name", "vendor_address", "contact_name", "contact_phone", "email", "address_to_request",
+  "building_name", "street_address_1", "street_address_2", "city",
+];
+/** The only text columns a Changes in Personnel listing fills (checked on all 985,239, 2026-12-30). */
+const PERSONNEL_FIELDS = ["agency_name", "short_title", "section_name", "additional_description_1"];
+/** Our own computed column (the searched text, upper case); taken off the rows before they are answered. */
+const SEARCH_TEXT = "betanyc_search_text";
+
+/** The searched text as one SoQL expression, upper case. */
+const searchText = (fields: string[]): string => `upper(' ' || ${fields.map((f) => `coalesce(${f},'')`).join(" || ' ' || ")})`;
+
+/** The words of a query, upper case, without quotation marks or the punctuation around each word. */
+export function searchWords(query: string): string[] {
+  const words = query.toUpperCase().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean);
+  return [...new Set(words)];
+}
+
+/** One word's test. A word of 3 letters or fewer must start a word, or "art" would match "department".
+ * ponytail: a longer word also matches inside a longer one, and a plural is matched by dropping its
+ * final s, or 's ("hearings" finds "hearing", but "cities" does not find "city"). SoQL has no word match
+ * outside $q; use $q again if NYC Open Data makes it fast. */
+function wordTest(word: string): string {
+  if (word.length > 3) return `${SEARCH_TEXT} like '%${soqlString(word.length > 4 ? word.replace(/['\u2019]S$|(?<=[^S])S$/, "") : word)}%'`;
+  return `(${[..." (>/-,;:\n"].map((before) => `${SEARCH_TEXT} like '%${before}${soqlString(word)}%'`).join(" OR ")})`;
+}
+
+/**
+ * One word goes to Socrata's full-text search ($q). Several words do not (#43): $q took 49 s for
+ * "open data" on 2026-12-30 and over 60 s for "City Environmental Quality Review Fee", in NYC Open
+ * Data and not here, and it matches the words anywhere, so notices about neither came first.
+ * Instead `like` asks for every word, in two steps. First every notice that is not a Changes in
+ * Personnel listing (about 130,000, 1 to 4 s): those with the exact phrase, then the rest, each
+ * newest first. Personnel listings (985,239, 1 to 21 s) come after them, newest first, and are
+ * asked for only when the other notices do not fill the page. Asked together, they took up to 60 s.
+ */
+export async function searchNotices(query: string, limit = 25, offset = 0): Promise<NoticePage> {
+  const words = searchWords(query);
+  if (words.length < 2) return page({ q: query, order: "start_date DESC" }, limit, offset);
+  const deadline = clock.now() + CALL_BUDGET_MS;
+  const phrase = soqlString(query.toUpperCase().replace(/["\u201c\u201d]/g, " ").trim().replace(/\s+/g, " "));
+  const search = async (section: string, fields: string[], order: string, n: number, skip: number) => {
+    const found = await page(
+      {
+        select: `*,${searchText(fields)} as ${SEARCH_TEXT}`,
+        where: `${section} AND ${words.map(wordTest).join(" AND ")}`,
+        order,
+        timeoutMs: SEARCH_TIMEOUT_MS,
+      },
+      n,
+      skip,
+      deadline
+    );
+    return { ...found, notices: found.notices.map(({ [SEARCH_TEXT]: _ours, ...city }) => city) };
+  };
+  const NOT_PERSONNEL = "(section_name is null OR section_name!='Changes in Personnel')";
+  const order = `case(${SEARCH_TEXT} like '%${phrase}%',1,true,0) DESC,start_date DESC`;
+  const first = await search(NOT_PERSONNEL, NOTICE_FIELDS, order, limit, offset);
+  const searchNote =
+    "Every notice here has every word of the search. Those with the exact phrase come first, then the rest, each newest first; Changes in Personnel listings come after all other notices.";
+  if (first.more) return { ...first, searchNote };
+
+  // How many other notices match, to know how many personnel listings earlier pages gave. Only a
+  // page that starts past the last of them has to ask.
+  let others = offset + first.notices.length;
+  if (offset > 0 && first.notices.length === 0) {
+    const tests = words.map(wordTest).join(" AND ").replaceAll(SEARCH_TEXT, searchText(NOTICE_FIELDS));
+    const [row] = await sodaFetch({ $select: "count(1) as n", $where: `${NOT_PERSONNEL} AND ${tests}` }, SEARCH_TIMEOUT_MS, deadline);
+    others = Number(row?.n ?? 0);
+  }
+  const room = limit - first.notices.length;
+  try {
+    // With no room left, this only learns whether a personnel listing follows.
+    const staff = await search("section_name='Changes in Personnel'", PERSONNEL_FIELDS, "start_date DESC", room, Math.max(0, offset - others));
+    return { notices: [...first.notices, ...staff.notices], offset, more: staff.more, searchNote };
+  } catch (err) {
+    // The other notices are still an answer. Asking again at the next offset tries the listings again.
+    if (first.notices.length === 0 || !(err instanceof UpstreamError)) throw err;
+    return { ...first, more: true, searchNote: `${searchNote} The Changes in Personnel listings could not be searched this time, so more may match.` };
+  }
 }
 
 export function getNoticesByAgency(agencyName: string, limit = 25, offset = 0): Promise<NoticePage> {

@@ -79,7 +79,7 @@ export function openSolicitationsChange(includeSuperseded: boolean): ChangedByBe
     kind: "modified-by-betanyc",
     detail: includeSuperseded
       ? "listed every notice on this page as NYC Open Data sent it, kept due times of 00:00 listed through their day and added labels under betanyc_notes; nothing was folded or moved"
-      : whatWasDone(OPEN_SOLICITATIONS_CHANGES.steps),
+      : whatWasDone(OPEN_SOLICITATIONS_CHANGES.steps.filter((s) => s !== "cleaned")), // answer() adds MARKED when it applies
   };
 }
 
@@ -90,11 +90,11 @@ export function openSolicitationsChange(includeSuperseded: boolean): ChangedByBe
 export const ANSWER_GUIDE =
   "Every City Record tool answers with two text blocks. The first is JSON: showing, more_available and, when more " +
   "notices match, how_to_get_more (call again with that offset), the notices, and source. Six tools give the notices " +
-  "exactly as published; get_open_solicitations is BetaNYC's arrangement, not the official record. Each notice's own link is betanyc_link, added by BetaNYC; give that one for a notice. The last block is the Source line with the time it was fetched and the link to the whole dataset; cite that line. " +
+  "as published, except that a broken control character is shown as \uFFFD; get_open_solicitations is BetaNYC's arrangement, not the official record. Each notice's own link is betanyc_link, added by BetaNYC; give that one for a notice. The last block is the Source line with the time it was fetched and the link to the whole dataset; cite that line. " +
   "An empty answer means no notice in the dataset matched, not that none was published. " +
   "About 88% of notices are Changes in Personnel listings with no notice type: keyword, agency and date " +
-  "searches can be mostly those, and the type tools never return them. search_notices is a full-text " +
-  "search and can be slow for several words; the agency, type and date tools are faster. ";
+  "searches can be mostly those, and the type tools never return them. search_notices can take " +
+  "20 seconds; the agency, type and date tools are faster. ";
 
 export const SERVER_INSTRUCTIONS =
   "Notices published in The City Record, New York City's official newspaper, from the City Record Online " +
@@ -127,11 +127,11 @@ const DOMAIN_TOOLS: Tool[] = [
   {
     name: "search_notices",
     description:
-      "Full-text search across all NYC City Record notices. Returns recent matching notices sorted by date.",
+      "Search the text of all City Record notices. With several words, every word must appear; notices with the exact phrase come first, then the rest, each newest first; City staff appointment and departure listings come last.",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Search term" },
+        query: { type: "string", description: "A word, a phrase or several words" },
         limit: LIMIT_PROP,
         offset: OFFSET_PROP,
       },
@@ -335,15 +335,19 @@ function useLimit(asked: number | undefined, dflt: number, max: number): { limit
  * with the link and the time it was fetched (shared provenance(), kind "live").
  */
 function answer(page: NoticePage, use: { limit: number; note?: string }, open?: OpenExtras, noMatch?: string) {
+  let marked = 0;
+  const count = (found: number) => void (marked += found);
+  const listed = (open ? open.folded.notices : page.notices).map((n) => present(n, count));
+  const cancelled = open?.folded.cancelled.map((n) => present(n, count)) ?? [];
+  const did = [open && openSolicitationsChange(open.includeSuperseded).detail, marked && MARKED].filter(Boolean).join("; ");
   const p = provenance({
     ...SOURCE,
     kind: "live",
-    ...(open ? { changedByBetanyc: openSolicitationsChange(open.includeSuperseded) } : {}),
+    ...(did ? { changedByBetanyc: { kind: "modified-by-betanyc" as const, detail: did } } : {}),
   });
   // offset, limit and more_available count notices as NYC Open Data returns them, so paging
   // stays right when some of them are folded (get_open_solicitations).
   const cityRows = page.notices.length;
-  const listed = open ? open.folded.notices : page.notices;
   const next = page.offset + cityRows;
   const body = {
     showing: listed.length,
@@ -353,9 +357,13 @@ function answer(page: NoticePage, use: { limit: number; note?: string }, open?: 
       ? { how_to_get_more: `Call again with offset ${next} (and the same limit, ${use.limit}) for the next notices, or narrow the search.` }
       : {}),
     ...(use.note ? { note: use.note } : {}),
+    ...(page.searchNote ? { search_note: page.searchNote } : {}),
+    ...(marked
+      ? { broken_characters: `${marked} control character(s) in the City's data, where a dash, quote or other character was lost, show here as \uFFFD. BetaNYC marked them; each notice's betanyc_link has the City's own copy.` }
+      : {}),
     ...(noMatch ? { no_match: noMatch } : {}),
-    ...(open ? openSummary(open, cityRows) : {}),
-    notices: listed.map(present),
+    ...(open ? openSummary(open, cityRows, cancelled) : {}),
+    notices: listed,
     // For the open list, provenance() adds changed_by_betanyc (kind and detail).
     source: p.provenance,
   };
@@ -367,11 +375,29 @@ function answer(page: NoticePage, use: { limit: number; note?: string }, open?: 
   };
 }
 
-/** A notice as answered: the City's fields, then BetaNYC's link to that one notice (#52). */
-function present<T extends object>(n: T): T & { betanyc_link?: string } {
-  const link = noticeLink((n as { request_id?: unknown }).request_id);
-  return link ? { ...n, betanyc_link: link } : n;
+/** Control characters other than tab and line breaks. The dataset has U+001A where the City's own
+ * text had a dash, a curly quote or the like (#43): the original character is lost there, though the
+ * notice's page on City Record Online still shows it. */
+const CONTROL_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g;
+
+/** A notice as answered: the City's fields, then BetaNYC's link to that one notice (#52). A control
+ * character shows as U+FFFD, the standard mark for a lost character. It is not simply taken out:
+ * "07/01/2010\u001a06/30/2011" would read as one number. `count` learns how many there were. */
+function present<T extends object>(n: T, count: (found: number) => void): T & { betanyc_link?: string } {
+  const out = { ...n } as Record<string, unknown>;
+  for (const [k, v] of Object.entries(out)) {
+    if (typeof v !== "string") continue;
+    const found = v.match(CONTROL_RE)?.length ?? 0;
+    if (!found) continue;
+    count(found);
+    out[k] = v.replace(CONTROL_RE, "\uFFFD");
+  }
+  const link = noticeLink(out.request_id);
+  return { ...out, ...(link ? { betanyc_link: link } : {}) } as T & { betanyc_link?: string };
 }
+
+/** What the Source line says when present() marked a lost character. */
+export const MARKED = "showed each broken control character in the notices' text as \uFFFD";
 
 /** The shared Source line, saying its link is the whole dataset's: an assistant gave that link as
  * the notice's own (#52). A test fails if the shared module's words change. */
@@ -396,13 +422,13 @@ export interface OpenExtras {
 }
 
 /** get_open_solicitations' own top-level fields: how the City's rows became this list. */
-function openSummary(open: OpenExtras, cityRows: number) {
-  const { folded, movedToCancelled, cancelled } = open.folded;
+function openSummary(open: OpenExtras, cityRows: number, cancelled: object[]) {
+  const { folded, movedToCancelled } = open.folded;
   const listedCount = cityRows - folded - movedToCancelled;
   return {
     city_notices_on_this_page: cityRows,
     folded_into_newer_notice: folded,
-    ...(cancelled.length ? { cancelled: cancelled.map(present) } : {}),
+    ...(cancelled.length ? { cancelled } : {}),
     paging_note:
       `offset, limit and more_available count notices as NYC Open Data returns them: ${cityRows} on this page. ` +
       (open.includeSuperseded

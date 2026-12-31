@@ -490,7 +490,9 @@ test("the City's fields are passed on unchanged; BetaNYC's additions are only be
   mockDataset(t, rows);
   for (const n of (await call()).notices) {
     const { betanyc_notes, betanyc_link, ...fields } = n;
-    assert.deepEqual(fields, rows.find((r) => r.request_id === n.request_id), n.request_id);
+    // The one change (#43): a control character, where the City's text lost one, shows as U+FFFD.
+    const sent = JSON.parse(JSON.stringify(rows.find((r) => r.request_id === n.request_id)).replaceAll("\\u001a", "\uFFFD"));
+    assert.deepEqual(fields, sent, n.request_id);
     assert.ok(betanyc_notes.notice_kind);
   }
 });
