@@ -94,7 +94,7 @@ export const ANSWER_GUIDE =
   "An empty answer means no notice in the dataset matched, not that none was published. " +
   "About 88% of notices are Changes in Personnel listings with no notice type: keyword, agency and date " +
   "searches can be mostly those, and the type tools never return them. search_notices can take " +
-  "20 seconds; the agency, type and date tools are faster. ";
+  "40 seconds for a rare name; the agency, type and date tools are faster. ";
 
 export const SERVER_INSTRUCTIONS =
   "Notices published in The City Record, New York City's official newspaper, from the City Record Online " +

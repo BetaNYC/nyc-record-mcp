@@ -290,7 +290,7 @@ function wordTest(word: string): string {
  * Data and not here, and it matches the words anywhere, so notices about neither came first.
  * Instead `like` asks for every word, in two steps. First every notice that is not a Changes in
  * Personnel listing (about 130,000, 1 to 4 s): those with the exact phrase, then the rest, each
- * newest first. Personnel listings (985,239, 1 to 21 s) come after them, newest first, and are
+ * newest first. Personnel listings (985,239, 1 to 40 s; $q timed out on the same names) come after them, newest first, and are
  * asked for only when the other notices do not fill the page. Asked together, they took up to 60 s.
  */
 export async function searchNotices(query: string, limit = 25, offset = 0): Promise<NoticePage> {

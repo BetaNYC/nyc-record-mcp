@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   full-text search, not to this server: on 2026-12-30 it took 49 s for "open data", and it had timed out at 60 s
   for "City Environmental Quality Review Fee". It also matched the words anywhere. Now every word must appear,
   notices with the exact phrase come first, then the rest, each newest first, and Changes in Personnel listings
-  come last. The same searches took 1 to 13 s. A new `search_note` says how the notices are ordered. One-word
+  come last. The same searches took 1 to 9 s; one that has to read the personnel
+  listings, such as a rare name, took 1 to 40 s, where full-text search gave no answer in 30 s. A new `search_note` says how the notices are ordered. One-word
   searches are as before.
 - **Broken control characters are marked** (#43), in every tool. The dataset has U+001A where a dash, a curly quote
   or another character was lost. Each now shows as U+FFFD (`�`), `broken_characters` counts them, and the
