@@ -270,19 +270,43 @@ const SEARCH_TEXT = "our_text";
 /** Changes made to the searched text only, never to a notice, so that one way of writing something finds
  * the others. SoQL has `replace` but no pattern replace (checked live 2026-12-30). In this order:
  * - every `<` becomes `~`: NYC Open Data answers HTTP 403 to a request with whole tags in it;
- * - <sup> goes, so "174<sup>th</sup>" is 174th;
+ * - the formatting tags (HTML) used inside a line go, with no space left, as a reader sees it: "174<sup>th</sup>"
+ *   is 174th and "1-</span>646" is 1-646. An opening <span>
+ *   stays here and is taken out by PHRASE_CHANGES;
  * - so does the common formatting code (HTML) that holds a word someone would search: the first ten notices
  *   for "Black owned" all matched `color:black`. onlyInHtml() names what rarer code matches;
  * - every space, tab or line break, however many, is one space;
  * - an apostrophe, a dash and the City's broken character (U+001A, a lost quote or dash) are all `-`. */
 const NOTICE_CHANGES: [string, string][] = [
-  ["<", "~"], ["~SUP>", ""], ["~/SUP>", ""],
+  ["<", "~"],
+  ...["SUP>", "STRONG>", "EM>", "U>"].flatMap((tag) => [`~${tag}`, `~/${tag}`]).concat("~/SPAN>").map((tag): [string, string] => [tag, ""]),
   ...["'COLOR:BLACK", "PX SOLID BLACK", "'BACKGROUND-COLOR:WHITE", "'FONT-FAMILY:&QUOT;NEW CENTURY SCHOOLBOOK&QUOT;",
-    "'FONT-FAMILY:TIMES NEW ROMAN,TIMES", "'FONT-FAMILY:", "'TEXT-ALIGN:CENTER", "~/SPAN>", "~STRONG>", "~/STRONG>",
+    "'FONT-FAMILY:TIMES NEW ROMAN,TIMES", "'FONT-FAMILY:", "'TEXT-ALIGN:CENTER", "~BR>",
     "&NBSP;", "\u00a0", "\t", "\r", "\n",
   ].map((code): [string, string] => [code, " "]),
   [" ".repeat(9), " "], ["   ", " "], ["  ", " "], ["  ", " "], ["&AMP;", "&"],
   ...["&RSQUO;", "\u001a", "'", "\u2018", "\u2019", "\u2013", "\u2014"].map((mark): [string, string] => [mark, "-"]),
+];
+const changed = (text: string, changes: [string, string][]): string => changes.reduce((t, [from, to]) => t.replaceAll(from, to), text);
+
+/** Every <span> style in eval/fixtures (2026-12-30). */
+const INLINE_STYLES = [
+  ...["12PT", "11PT", "9.0PT", "10.0PT", "10.5PT", "11.0PT", "12PX", "13.3333PX", "14PX", "10PT", "12.0PT", "16PX"].map((size) => `FONT-SIZE:${size}`),
+  ...["ARIAL", "CALIBRI", "APTOS", "ARIAL,HELVETICA"].map((font) => `FONT-FAMILY:${font},SANS-SERIF`),
+  ...["&QUOT;NEW CENTURY SCHOOLBOOK&QUOT;", "&QUOT;TIMES NEW ROMAN&QUOT;", "&QUOT;CAMBRIA&QUOT;", "TIMES NEW ROMAN,TIMES", "GEORGIA"].map((font) => `FONT-FAMILY:${font},SERIF`),
+  "COLOR:BLACK", "COLOR:#3F4254", "COLOR:#000000", "BACKGROUND-COLOR:WHITE",
+];
+/** Changes made to the searched text once more to see if it has the exact phrase, so that an opening <span> inside a
+ * phrase does not hide it. Only in the order, and only for a matching notice that has such a tag: done
+ * for all 130,000, they took "Black owned" from 4 s to 24 s (live, 2026-12-30), and for all that match
+ * "October 15" 26 s. `>` and `=` become `~`, as a request
+ * with text such as `STYLE=` and `->` in it got HTTP 403, and a tag's start is cut to keep the request short. */
+const TAG_MARKS: [string, string][] = [[">", "~"], ["=", "~"]];
+const TAG_START: [string, string][] = [...TAG_MARKS, ["~SPAN STYLE", "~"]];
+const PHRASE_CHANGES: [string, string][] = [
+  ...TAG_START,
+  ...[...new Set(INLINE_STYLES.map((style) => changed(`<SPAN STYLE='${style}'>`, [...NOTICE_CHANGES, ...TAG_START])))].map((tag): [string, string] => [tag, ""]),
+  ["  ", " "],
 ];
 /** The only ones a Changes in Personnel listing needs (checked on all 985,239, 2026-12-30). */
 const PERSONNEL_CHANGES: [string, string][] = [["\t", " "], ["\u001a", "-"], ["'", "-"]];
@@ -290,18 +314,21 @@ const PERSONNEL_CHANGES: [string, string][] = [["\t", " "], ["\u001a", "-"], ["'
 /** The searched text as one SoQL expression, upper case. ` ~ ` between the columns keeps a phrase from
  * running from the end of one into the next. */
 const searchText = (fields: string[]): string =>
-  (fields === NOTICE_FIELDS ? NOTICE_CHANGES : PERSONNEL_CHANGES).reduce(
-    (text, [from, to]) => `replace(${text},'${soqlString(from)}','${to}')`,
-    `upper(' ' || ${fields.map((f) => `coalesce(${f},'')`).join(" || ' ~ ' || ")})`
-  );
+  replaces(`upper(' ' || ${fields.map((f) => `coalesce(${f},'')`).join(" || ' ~ ' || ")})`, fields === NOTICE_FIELDS ? NOTICE_CHANGES : PERSONNEL_CHANGES);
+
+const replaces = (expression: string, changes: [string, string][]): string =>
+  changes.reduce((text, [from, to]) => `replace(${text},'${soqlString(from)}','${to}')`, expression);
 
 /** The same for what was typed. U+FFFD is how an answer shows the broken character. */
 const plain = (typed: string): string => typed.replace(/['\u2018\u2019\u2013\u2014\u001a\ufffd]/g, "-").replaceAll("<", "~");
 
+/** Quotation marks and other punctuation around a word or a phrase. */
+const OUTER_MARKS = /^[^\p{L}\p{N}%_]+|[^\p{L}\p{N}%_]+$/gu;
+
 /** The words of a query, upper case, without quotation marks or the punctuation around each word. A `%`
  * or `_` stays: "100% construction" must not find every 100. */
 export function searchWords(query: string): string[] {
-  const words = query.toUpperCase().split(/[\s<]+/).map((w) => w.replace(/^[^\p{L}\p{N}%_]+|[^\p{L}\p{N}%_]+$/gu, "")).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  const words = query.toUpperCase().split(/[\s<]+/).map((w) => w.replace(OUTER_MARKS, "")).filter((w) => /[\p{L}\p{N}]/u.test(w));
   return [...new Set(words)];
 }
 
@@ -319,12 +346,12 @@ const singular = (word: string): string => (word.length > 4 ? word.replace(/['\u
 /** What is left of formatting tags and character codes in the searched text. Only known ones: "AT&T; renewal"
  * and "<bids@example.com>" are text. */
 const HTML_LEFT =
-  /~\/?(?:A|B|BR|COL|COLGROUP|DIV|EM|FONT|H[1-6]|HR|I|IMG|LI|OL|P|S|SPAN|STRIKE|STRONG|SUB|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|U|UL)(?:\s+[\w:-]+\s*=[^~>]*)?\s*\/?>|&(?:#\d+|#X[\dA-F]+|QUOT|LT|GT|APOS|[LR][SD]QUO|[NM]DASH|BULL|SECT|HELLIP|MIDDOT);/g;
+  /~\/?(?:A|B|BR|COL|COLGROUP|DIV|EM|FONT|H[1-6]|HR|I|IMG|LI|OL|P|S|SPAN|STRIKE|STRONG|SUB|SUP|TABLE|TBODY|TD|TFOOT|TH|THEAD|TR|U|UL)(?:\s+[\w:-]+\s*=[^~>]*)?\s*\/?>|&(?:#\d+|#X[\dA-F]+|QUOT|LT|GT|APOS|[LR][SD]QUO|[NM]DASH|BULL|SECT|HELLIP|MIDDOT);/g;
 
 /** True when a notice seems to match only through its HTML. Dropping the row here would break paging, so
  * the answer names these notices instead. Same text and word rules as the search. */
 function onlyInHtml(notice: CityRecordNotice, words: string[]): boolean {
-  const text = NOTICE_CHANGES.reduce((t, [from, to]) => t.replaceAll(from, to), ` ${NOTICE_FIELDS.map((f) => notice[f] ?? "").join(" ~ ")}`.toUpperCase()).replace(HTML_LEFT, " ");
+  const text = changed(` ${NOTICE_FIELDS.map((f) => notice[f] ?? "").join(" ~ ")}`.toUpperCase(), NOTICE_CHANGES).replace(HTML_LEFT, " ");
   return !words.map((w) => plain(singular(w))).every((w) => (w.length > 3 ? text.includes(w) : WORD_STARTS.some((before) => text.includes(before + w))));
 }
 
@@ -358,9 +385,9 @@ function wordTest(word: string): string {
  */
 export async function searchNotices(query: string, limit = 25, offset = 0): Promise<NoticePage> {
   const words = searchWords(query);
-  if (words.length < 2 && !query.includes("\ufffd")) return page({ q: query, order: "start_date DESC" }, limit, offset);
+  if (words.length < 2 && !(words.length && query.includes("\ufffd"))) return page({ q: query, order: "start_date DESC" }, limit, offset);
   const deadline = clock.now() + CALL_BUDGET_MS;
-  const phrase = likeText(query.toUpperCase().replace(/["\u201c\u201d]/g, " ").trim().replace(/\s+/g, " "));
+  const phrase = query.toUpperCase().replace(/["\u201c\u201d]/g, " ").replace(OUTER_MARKS, "").replace(/\s+/g, " ");
   const search = async (section: string, fields: string[], plurals: boolean, order: string, n: number, skip: number) => {
     const found = await page(
       {
@@ -376,7 +403,9 @@ export async function searchNotices(query: string, limit = 25, offset = 0): Prom
     return { ...found, notices: found.notices.map(({ [SEARCH_TEXT]: _ours, ...city }) => city) };
   };
   const NOT_PERSONNEL = "(section_name is null OR section_name!='Changes in Personnel')";
-  const order = `case(${SEARCH_TEXT} like '%${phrase}%',1,true,0) DESC,start_date DESC`;
+  const order =
+    `case(${SEARCH_TEXT} like '%${likeText(phrase)}%',1,${SEARCH_TEXT} not like '%~SPAN STYLE%',0,` +
+    `${replaces(SEARCH_TEXT, PHRASE_CHANGES)} like '%${likeText(changed(phrase, TAG_MARKS))}%',1,true,0) DESC,start_date DESC`;
   const first = await search(NOT_PERSONNEL, NOTICE_FIELDS, true, order, limit, offset);
   const hidden = first.notices.filter((n) => onlyInHtml(n, words)).map((n) => n.request_id);
   const searchNote =

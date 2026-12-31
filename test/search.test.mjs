@@ -36,7 +36,7 @@ test("one word goes to full-text search, as before; several words do not", async
   const [where, order] = [calls[1].get("$where"), calls[1].get("$order")];
   assert.equal(calls[1].get("$q"), null);
   assert.ok(where.endsWith("AND our_text like '%MAYOR%' AND our_text like '%OFFICE%' AND our_text like '%HEARING%'"), where);
-  assert.equal(order, "case(our_text like '%MAYOR-S OFFICE HEARINGS%',1,true,0) DESC,start_date DESC,:id");
+  assert.match(order, /^case\(our_text like '%MAYOR-S OFFICE HEARINGS%',1,our_text not like '%~SPAN STYLE%',0,replace\(.* like '%MAYOR-S OFFICE HEARINGS%',1,true,0\) DESC,start_date DESC,:id$/);
   assert.ok(page.notices.every((n) => !("our_text" in n)), "our computed column is not passed off as the City's");
 });
 
@@ -110,14 +110,19 @@ function cityAnswers(t, notices) {
   const matches = (text, test) => [...test.matchAll(/like '%((?:[^']|'')*)%'/g)].some((m) => text.includes(unquote(m[1]).replace(/\\(.)/g, "$1")));
   t.mock.method(globalThis, "fetch", async (url) => {
     const p = new URL(String(url)).searchParams;
-    assert.ok(!/<\/?[a-z]/i.test(String(url) + p), "NYC Open Data refuses whole tags (HTTP 403)");
+    assert.ok(!/<\/?[a-z]/i.test([...p.values()].join(" ")), "NYC Open Data refuses whole tags (HTTP 403)");
     if (p.get("$where").startsWith("section_name='Changes in Personnel'")) return Response.json([]);
     const fields = [...p.get("$select").matchAll(/coalesce\((\w+),/g)].map((m) => m[1]);
-    const changes = [...p.get("$select").matchAll(/,'((?:[^']|'')+)','([^']*)'\)/g)].map((m) => [unquote(m[1]), m[2]]);
+    const between = p.get("$select").match(/\|\| '([^']*)' \|\| coalesce/)[1];
+    const changed = (text, expression) => [...expression.matchAll(/,'((?:[^']|'')+)','([^']*)'\)/g)].reduce((s, m) => s.replaceAll(unquote(m[1]), m[2]), text);
+    const hasPhrase = (text, order) => {
+      const [asIs, hasTag, cleaned] = order.split(/,[01],/);
+      return matches(text, asIs) || (matches(text, hasTag) && matches(changed(text, cleaned), cleaned));
+    };
     const found = notices
-      .map((n) => [n, changes.reduce((s, [from, to]) => s.replaceAll(from, to), (" " + fields.map((f) => n[f] ?? "").join(" ~ ")).toUpperCase())])
+      .map((n) => [n, changed((" " + fields.map((f) => n[f] ?? "").join(between)).toUpperCase(), p.get("$select"))])
       .filter(([, text]) => p.get("$where").split(" AND ").slice(1).every((group) => matches(text, group)))
-      .map(([n, text]) => [n, matches(text, p.get("$order")) ? 1 : 0])
+      .map(([n, text]) => [n, hasPhrase(text, p.get("$order")) ? 1 : 0])
       .sort(([a, x], [b, y]) => y - x || String(b.start_date ?? "").localeCompare(String(a.start_date ?? "")))
       .map(([n]) => n);
     return Response.json(found.slice(+p.get("$offset"), +p.get("$offset") + +p.get("$limit")));
@@ -126,7 +131,7 @@ function cityAnswers(t, notices) {
 
 test("HTML in a notice does not hide its words or count as words", async (t) => {
   cityAnswers(t, [...recorded.values()].filter((n) => n.section_name !== "Changes in Personnel"));
-  for (const [query, id] of [["501 West 174th Street", "20261211020"], ["201A East 124th Street", "20261211015"], ["1310 46th Street", "20261211004"], ["Training Room #143", "20260819019"], ["HHC Woodhull", "20100201006"]]) {
+  for (const [query, id] of [["501 West 174th Street", "20261211020"], ["201A East 124th Street", "20261211015"], ["1310 46th Street", "20261211004"], ["Training Room #143", "20260819019"], ["HHC Woodhull", "20100201006"], ["HPD 1-646-992-2010", "20261211020"]]) {
     const { notices, searchNote } = await searchNotices(query, 500);
     assert.ok(notices.some((n) => n.request_id === id), `${query} finds ${id}`);
     assert.ok(!searchNote.split("Every notice")[0].includes(id), `${id} is a real match for ${query}`);
@@ -179,6 +184,21 @@ test("a phrase comes first however its spaces are written, and does not run from
     assert.ok(real.includes(id), query);
     assert.deepEqual(ids.slice(0, real.length).sort(), real.sort(), `${query}: the notices with the phrase, and only they, come first`);
   }
+});
+
+test("a phrase comes first when formatting code runs through it, or quotation marks or punctuation stand around it", async (t) => {
+  cityAnswers(t, [...recorded.values()].filter((n) => n.section_name !== "Changes in Personnel"));
+  const first = async (query, n) => (await searchNotices(query, 500)).notices.slice(0, n).map((x) => x.request_id);
+  assert.deepEqual(await first("proposed 7 contracts", 1), ["20261211004"]);
+  assert.deepEqual((await first("Procurement Method: Discretionary", 3)).sort(), ["20261209002", "20261211003", "20261211015"]);
+  const plain = await first("mental health");
+  for (const query of ["'mental health'", "\u2018mental health\u2019", '"mental health"', "(mental health)?"]) assert.deepEqual(await first(query), plain, query);
+});
+
+test("a search of only a broken character goes to full-text search, not out as a broken request", async (t) => {
+  const calls = mock(t, { others: 0, staff: 0 });
+  await searchNotices("\ufffd");
+  assert.equal(calls[0].get("$q"), "\ufffd");
 });
 
 test("a name with the City's broken character is found as an answer shows it, and as people write it", async (t) => {
