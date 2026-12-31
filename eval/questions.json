@@ -28,7 +28,7 @@
       "checks": [
         { "any": { "request_id": "20261027004", "agency_name": "City Planning Commission", "event_date": "2026-12-02T10:00:00.000" } }
       ],
-      "asked_at": "2026-12-31T03:34:21.000Z",
+      "asked_at": "2026-12-31T03:39:36.856Z",
       "note": "Until 2026-12-30 this replayed a recorded NYC Open Data timeout (#42). Searches of several words are now asked another way (#43), and it was recorded live that day. By then a newer notice on the same rule (20261216022) was first, so the check asks that the hearing notice is among the answers, not that it is first."
     },
     {

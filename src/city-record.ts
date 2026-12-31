@@ -260,7 +260,7 @@ const NOTICE_FIELDS = [
   "selection_method_description", "special_case_reason_description", "pin", "additional_description_1",
   "additional_description_2", "additional_description_3", "other_info_1", "other_info_2", "other_info_3",
   "vendor_name", "vendor_address", "contact_name", "contact_phone", "email", "address_to_request",
-  "building_name", "street_address_1", "street_address_2", "city",
+  "building_name", "street_address_1", "street_address_2", "city", "state", "zip_code",
 ];
 /** The only text columns a Changes in Personnel listing fills (checked on all 985,239, 2026-12-30). */
 const PERSONNEL_FIELDS = ["agency_name", "short_title", "section_name", "additional_description_1"];
@@ -280,21 +280,27 @@ export function searchWords(query: string): string[] {
  * 2026-12-30), so "OP_N DATA" does not find "OPEN DATA". */
 const likeText = (s: string): string => soqlString(s.replace(/[\\%_]/g, "\\$&"));
 
-/** All the words' tests. The plain ones go first: they rule out most rows before the nine word-start
- * tests of each short word, which made "Li Wu" run past 60 s. */
+/** What can stand before a word. \u00a0 is the City's non-breaking space and \u001a its broken dashes and
+ * quotes: without them "RFI Staten Island" missed a notice titled "... (\u001aRFI\u001a)". */
+const WORD_STARTS = [..." (>/-,;:\n\"'\u00a0\u001a"];
+
+/** All the words' tests. The plain ones go first: they rule out most rows before the word-start
+ * tests of each short word, which made "Li Wu" run past 60 s. `plurals`: a plural also finds its
+ * singular; off for personnel listings, where "James" would find "Jamel". */
 function wordTests(words: string[], plurals: boolean): string {
-  const short = words.filter((w) => w.length <= 3);
-  return [...short.map((w) => `${SEARCH_TEXT} like '%${likeText(w)}%'`), ...words.filter((w) => w.length > 3).concat(short).map((w) => wordTest(w, plurals))].join(" AND ");
+  const stems = plurals ? words.map((w) => (w.length > 4 ? w.replace(/['\u2019]S$|(?<=[^S])S$/, "") : w)) : words;
+  const short = stems.filter((w) => w.length <= 3);
+  return [...short.map((w) => `${SEARCH_TEXT} like '%${likeText(w)}%'`), ...stems.filter((w) => w.length > 3).concat(short).map(wordTest)].join(" AND ");
 }
 
-/** One word's test. `plurals`: a plural also finds its singular; off for personnel listings, where
- * "James" would find "Jamel". A word of 3 letters or fewer must start a word, or "art" would match "department".
+/** One word's test. A word of 3 letters or fewer, after any plural ending is dropped ("Men's"), must
+ * start a word, or "art" would match "department".
  * ponytail: a longer word also matches inside a longer one, and a plural is matched by dropping its
  * final s, or 's ("hearings" finds "hearing", but "cities" does not find "city"). SoQL has no word match
  * outside $q; use $q again if NYC Open Data makes it fast. */
-function wordTest(word: string, plurals: boolean): string {
-  if (word.length > 3) return `${SEARCH_TEXT} like '%${likeText(plurals && word.length > 4 ? word.replace(/['\u2019]S$|(?<=[^S])S$/, "") : word)}%'`;
-  return `(${[..." (>/-,;:\n"].map((before) => `${SEARCH_TEXT} like '%${before}${likeText(word)}%'`).join(" OR ")})`;
+function wordTest(word: string): string {
+  if (word.length > 3) return `${SEARCH_TEXT} like '%${likeText(word)}%'`;
+  return `(${WORD_STARTS.map((before) => `${SEARCH_TEXT} like '%${likeText(before + word)}%'`).join(" OR ")})`;
 }
 
 /**
@@ -330,7 +336,7 @@ export async function searchNotices(query: string, limit = 25, offset = 0): Prom
   const first = await search(NOT_PERSONNEL, NOTICE_FIELDS, true, order, limit, offset);
   const searchNote =
     "Every notice here has every word of the search; a word can match inside a longer word, and a plural can match its singular. Notices with the exact phrase come first, then the rest, each newest first. Changes in Personnel listings come after all other notices, newest first, with no exact-phrase order.";
-  if (first.more) return { ...first, searchNote };
+  if (first.more) return { ...first, searchNote: `${searchNote} This page did not reach them.` };
 
   // How many other notices match, to know how many personnel listings earlier pages gave. Only a
   // page that starts past the last of them has to ask.

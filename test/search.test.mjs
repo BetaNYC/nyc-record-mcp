@@ -45,6 +45,11 @@ test("words lose quotes and outer punctuation, repeats count once, and a short w
   await searchNotices("art grants", 2);
   assert.match(calls[0].get("$where"), /like '% ART%' OR .*like '%\(ART%'/);
   assert.match(calls[0].get("$where"), /like '%ART%' AND .*like '%GRANT%' AND \(.*like '% ART%'/, "the plain test only narrows; the word-start test still applies");
+  assert.ok(["\u00a0ART", "\u001aART", '"ART', "''ART"].every((w) => calls[0].get("$where").includes(`like '%${w}%'`)), "after the City's odd spaces and broken quotes too");
+  const page = await searchNotices("Men's shelter", 2);
+  assert.match(calls[1].get("$where"), /like '%MEN%' AND .*like '%SHELTER%' AND \(.*like '% MEN%'/, "Men's is a short word too, or it would match department");
+  assert.match(page.searchNote, /did not reach them/);
+  await searchNotices("NYC DOE RFP air", 2); // mock() checks the URL length
 });
 
 test("paging runs through the other notices, then the personnel listings, with none missed or repeated", async (t) => {
