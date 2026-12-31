@@ -264,8 +264,10 @@ const NOTICE_FIELDS = [
 ];
 /** The only text columns a Changes in Personnel listing fills (checked on all 985,239, 2026-12-30). */
 const PERSONNEL_FIELDS = ["agency_name", "short_title", "section_name", "additional_description_1"];
-/** Our own computed column (the searched text, upper case); taken off the rows before they are answered. */
+/** Our own computed columns: the searched text, upper case, and the same with every WORD_STARTS character
+ * as a space. Taken off the rows before they are answered. */
 const SEARCH_TEXT = "our_text";
+const SEARCH_WORDS = "our_words";
 
 /** Changes made to the searched text only, never to a notice, so that one way of writing something finds
  * the others. SoQL has `replace` but no pattern replace (checked live 2026-12-30). In this order:
@@ -304,7 +306,7 @@ const INLINE_STYLES = [
 const TAG_MARKS: [string, string][] = [[">", "~"], ["=", "~"]];
 const TAG_START: [string, string][] = [...TAG_MARKS, ["~SPAN STYLE", "~"]];
 const PHRASE_CHANGES: [string, string][] = [
-  ...TAG_START,
+  ...TAG_START, ["~SPAN~", ""],
   ...[...new Set(INLINE_STYLES.map((style) => changed(`<SPAN STYLE='${style}'>`, [...NOTICE_CHANGES, ...TAG_START])))].map((tag): [string, string] => [tag, ""]),
   ["  ", " "],
 ];
@@ -341,6 +343,13 @@ const likeText = (s: string): string => soqlString(plain(s).replace(/[\\%_]/g, "
  * would match the HTML tag <li> of any list. */
 const WORD_STARTS = [...' -(>/,;:.$@#+&*)?![_`"\u00a7\u201c\u201d\u2022'];
 
+const STARTS_TO_SPACE = WORD_STARTS.filter((c) => c !== " ").map((c): [string, string] => [c, " "]);
+/** The two computed columns, for $select. The second is made once, not one test per character for each short
+ * word: those took "NYC RFP for a new bid in NY 10" 42 s, this 11 s (live, 2026-12-31, one try each).
+ * "S/A" is "S A" here, so a notice with "S/A" anywhere and "S A" as words also matches. */
+const computed = (fields: string[]): string =>
+  `${searchText(fields)} as ${SEARCH_TEXT},${replaces(SEARCH_TEXT, STARTS_TO_SPACE)} as ${SEARCH_WORDS}`;
+
 const singular = (word: string): string => (word.length > 4 ? word.replace(/['\u2019]S$|(?<=[^S])S$/, "") : word);
 
 /** What is left of formatting tags and character codes in the searched text. Only known ones: "AT&T; renewal"
@@ -351,8 +360,8 @@ const HTML_LEFT =
 /** True when a notice seems to match only through its HTML. Dropping the row here would break paging, so
  * the answer names these notices instead. Same text and word rules as the search. */
 function onlyInHtml(notice: CityRecordNotice, words: string[]): boolean {
-  const text = changed(` ${NOTICE_FIELDS.map((f) => notice[f] ?? "").join(" ~ ")}`.toUpperCase(), NOTICE_CHANGES).replace(HTML_LEFT, " ");
-  return !words.map((w) => plain(singular(w))).every((w) => (w.length > 3 ? text.includes(w) : WORD_STARTS.some((before) => text.includes(before + w))));
+  const text = changed(` ${NOTICE_FIELDS.map((f) => notice[f] ?? "").join(" ~ ")}`.toUpperCase(), NOTICE_CHANGES).replace(/~SPAN(?: [^~>]*)?>/g, "").replace(HTML_LEFT, " ");
+  return !words.map((w) => plain(singular(w))).every((w) => text.includes(w) && (w.length > 3 || changed(text, STARTS_TO_SPACE).includes(` ${changed(w, STARTS_TO_SPACE)}`)));
 }
 
 /** All the words' tests. The plain ones go first: they rule out most rows before the word-start
@@ -371,7 +380,7 @@ function wordTests(words: string[], plurals: boolean): string {
  * outside $q; use $q again if NYC Open Data makes it fast. */
 function wordTest(word: string): string {
   if (word.length > 3) return `${SEARCH_TEXT} like '%${likeText(word)}%'`;
-  return `(${WORD_STARTS.map((before) => `${SEARCH_TEXT} like '%${likeText(before + word)}%'`).join(" OR ")})`;
+  return `${SEARCH_WORDS} like '% ${likeText(changed(plain(word), STARTS_TO_SPACE))}%'`;
 }
 
 /**
@@ -391,7 +400,7 @@ export async function searchNotices(query: string, limit = 25, offset = 0): Prom
   const search = async (section: string, fields: string[], plurals: boolean, order: string, n: number, skip: number) => {
     const found = await page(
       {
-        select: `*,${searchText(fields)} as ${SEARCH_TEXT}`,
+        select: `*,${computed(fields)}`,
         where: `${section} AND ${wordTests(words, plurals)}`,
         order,
         timeoutMs: SEARCH_TIMEOUT_MS,
@@ -400,11 +409,11 @@ export async function searchNotices(query: string, limit = 25, offset = 0): Prom
       skip,
       deadline
     );
-    return { ...found, notices: found.notices.map(({ [SEARCH_TEXT]: _ours, ...city }) => city) };
+    return { ...found, notices: found.notices.map(({ [SEARCH_TEXT]: _text, [SEARCH_WORDS]: _words, ...city }) => city) };
   };
   const NOT_PERSONNEL = "(section_name is null OR section_name!='Changes in Personnel')";
   const order =
-    `case(${SEARCH_TEXT} like '%${likeText(phrase)}%',1,${SEARCH_TEXT} not like '%~SPAN STYLE%',0,` +
+    `case(${SEARCH_TEXT} like '%${likeText(phrase)}%',1,${SEARCH_TEXT} not like '%~SPAN%',0,` +
     `${replaces(SEARCH_TEXT, PHRASE_CHANGES)} like '%${likeText(changed(phrase, TAG_MARKS))}%',1,true,0) DESC,start_date DESC`;
   const first = await search(NOT_PERSONNEL, NOTICE_FIELDS, true, order, limit, offset);
   const hidden = first.notices.filter((n) => onlyInHtml(n, words)).map((n) => n.request_id);
@@ -419,7 +428,7 @@ export async function searchNotices(query: string, limit = 25, offset = 0): Prom
   if (offset > 0 && first.notices.length === 0) {
     // Two steps, so the long searched-text expression is sent once: sent once per word test, it made
     // a 27,000-character URL for "Li Wu", which NYC Open Data refused (HTTP 414).
-    const $query = `SELECT ${searchText(NOTICE_FIELDS)} as ${SEARCH_TEXT}, section_name WHERE ${NOT_PERSONNEL} AND ${wordTests(words, true)} |> SELECT count(1) as n`;
+    const $query = `SELECT ${computed(NOTICE_FIELDS)}, section_name WHERE ${NOT_PERSONNEL} AND ${wordTests(words, true)} |> SELECT count(1) as n`;
     const [row] = await sodaFetch({ $query }, SEARCH_TIMEOUT_MS, deadline);
     others = Number(row?.n ?? 0);
   }

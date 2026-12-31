@@ -6,7 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { callTool } from "../dist/tools.js";
 import { searchNotices, searchWords } from "../dist/city-record.js";
 
-const rows = (prefix, n) => Array.from({ length: n }, (_, i) => ({ request_id: `${prefix}${i}`, our_text: "OURS" }));
+const rows = (prefix, n) => Array.from({ length: n }, (_, i) => ({ request_id: `${prefix}${i}`, our_text: "OURS", our_words: "OURS" }));
 
 /** `others` notices and `staff` personnel listings match; `staff: null` makes that request fail. */
 function mock(t, { others, staff }) {
@@ -36,8 +36,8 @@ test("one word goes to full-text search, as before; several words do not", async
   const [where, order] = [calls[1].get("$where"), calls[1].get("$order")];
   assert.equal(calls[1].get("$q"), null);
   assert.ok(where.endsWith("AND our_text like '%MAYOR%' AND our_text like '%OFFICE%' AND our_text like '%HEARING%'"), where);
-  assert.match(order, /^case\(our_text like '%MAYOR-S OFFICE HEARINGS%',1,our_text not like '%~SPAN STYLE%',0,replace\(.* like '%MAYOR-S OFFICE HEARINGS%',1,true,0\) DESC,start_date DESC,:id$/);
-  assert.ok(page.notices.every((n) => !("our_text" in n)), "our computed column is not passed off as the City's");
+  assert.match(order, /^case\(our_text like '%MAYOR-S OFFICE HEARINGS%',1,our_text not like '%~SPAN%',0,replace\(.* like '%MAYOR-S OFFICE HEARINGS%',1,true,0\) DESC,start_date DESC,:id$/);
+  assert.ok(page.notices.every((n) => !("our_text" in n || "our_words" in n)), "our computed columns are not passed off as the City's");
 });
 
 test("words lose quotes and outer punctuation, repeats count once, and a short word must start a word", async (t) => {
@@ -45,11 +45,10 @@ test("words lose quotes and outer punctuation, repeats count once, and a short w
   assert.deepEqual(searchWords('"100%," % construction'), ["100%", "CONSTRUCTION"]);
   const calls = mock(t, { others: 5, staff: 0 }); // it checks the URL length: 15,004 was answered, 18,004 refused (live, 2026-12-30)
   await searchNotices("art grants", 2);
-  assert.match(calls[0].get("$where"), /like '% ART%' OR .*like '%\(ART%'/s);
-  assert.match(calls[0].get("$where"), /like '%ART%' AND .*like '%GRANT%' AND \(.*like '% ART%'/s, "the plain test only narrows; the word-start test still applies");
-  assert.ok([" ART", "-ART", '"ART'].every((w) => calls[0].get("$where").includes(`like '%${w}%'`)), "after the City's odd spaces and broken quotes too");
+  assert.match(calls[0].get("$where"), /our_text like '%ART%' AND our_text like '%GRANT%' AND our_words like '% ART%'$/, "the plain test only narrows; the word-start test still applies");
+  assert.ok(["(", "-", '"'].every((c) => calls[0].get("$select").includes(`,'${c}',' ')`)), "our_words has a space for what can stand before a word");
   const page = await searchNotices("Men's shelter", 2);
-  assert.match(calls[1].get("$where"), /like '%MEN%' AND .*like '%SHELTER%' AND \(.*like '% MEN%'/s, "Men's is a short word too, or it would match department");
+  assert.match(calls[1].get("$where"), /like '%MEN%' AND .*like '%SHELTER%' AND our_words like '% MEN%'$/, "Men's is a short word too, or it would match department");
   assert.match(page.searchNote, /did not reach them/);
   await searchNotices("NYC RFP for a new bus at PS 11", 2);
 });
@@ -115,13 +114,14 @@ function cityAnswers(t, notices) {
     const fields = [...p.get("$select").matchAll(/coalesce\((\w+),/g)].map((m) => m[1]);
     const between = p.get("$select").match(/\|\| '([^']*)' \|\| coalesce/)[1];
     const changed = (text, expression) => [...expression.matchAll(/,'((?:[^']|'')+)','([^']*)'\)/g)].reduce((s, m) => s.replaceAll(unquote(m[1]), m[2]), text);
+    const [toText, toWords] = p.get("$select").split(" as our_text,");
     const hasPhrase = (text, order) => {
       const [asIs, hasTag, cleaned] = order.split(/,[01],/);
       return matches(text, asIs) || (matches(text, hasTag) && matches(changed(text, cleaned), cleaned));
     };
     const found = notices
-      .map((n) => [n, changed((" " + fields.map((f) => n[f] ?? "").join(between)).toUpperCase(), p.get("$select"))])
-      .filter(([, text]) => p.get("$where").split(" AND ").slice(1).every((group) => matches(text, group)))
+      .map((n) => [n, changed((" " + fields.map((f) => n[f] ?? "").join(between)).toUpperCase(), toText)])
+      .filter(([, text]) => p.get("$where").split(" AND ").slice(1).every((group) => matches(group.startsWith("our_words") ? changed(text, toWords) : text, group)))
       .map(([n, text]) => [n, hasPhrase(text, p.get("$order")) ? 1 : 0])
       .sort(([a, x], [b, y]) => y - x || String(b.start_date ?? "").localeCompare(String(a.start_date ?? "")))
       .map(([n]) => n);
@@ -166,7 +166,7 @@ test("a notice that seems to match only through rarer HTML is still listed, and 
 
 test("a short word is found after every character that comes before one in the recorded notices, but not in an HTML tag", async (t) => {
   const before = new Set();
-  for (const { our_text: _ours, ...notice } of recorded.values()) {
+  for (const { our_text: _ours, our_words: _too, ...notice } of recorded.values()) {
     for (const [, c] of Object.values(notice).join(" ").matchAll(/([^\p{L}\p{M}\p{N}])[\p{L}\p{N}]{1,3}(?![\p{L}\p{N}])/gu)) before.add(c);
   }
   assert.ok(before.size > 20, `${before.size} characters read`);
@@ -177,7 +177,7 @@ test("a short word is found after every character that comes before one in the r
 
 test("a phrase comes first however its spaces are written, and does not run from one column into the next", async (t) => {
   cityAnswers(t, [...recorded.values()].filter((n) => n.section_name !== "Changes in Personnel"));
-  const text = (n) => Object.entries(n).filter(([k]) => k !== "our_text").map(([, v]) => v).join(" ~ ").replace(/<[^>]*>|\s/g, " ").replace(/ +/g, " ");
+  const text = (n) => Object.entries(n).filter(([k]) => !k.startsWith("our_")).map(([, v]) => v).join(" ~ ").replace(/<[^>]*>|\s/g, " ").replace(/ +/g, " ");
   for (const [query, id] of [["October 15", "20260930001"], ["October\u00a015", "20260930001"], ["Building systems", "20250522052"], ["Project No", "20040415016"]]) {
     const ids = (await searchNotices(query, 500)).notices.map((n) => n.request_id);
     const real = ids.filter((i) => new RegExp(query.replace(/\s/g, " "), "i").test(text(recorded.get(i))));
@@ -190,6 +190,8 @@ test("a phrase comes first when formatting code runs through it, or quotation ma
   cityAnswers(t, [...recorded.values()].filter((n) => n.section_name !== "Changes in Personnel"));
   const first = async (query, n) => (await searchNotices(query, 500)).notices.slice(0, n).map((x) => x.request_id);
   assert.deepEqual(await first("proposed 7 contracts", 1), ["20261211004"]);
+  assert.deepEqual(await first("vendor to provide", 1), ["20261110016"], "a <span> with no style too");
+  assert.match((await searchNotices("all hearings", 500)).searchNote.split("Every notice")[0], /20261211020/, "C<span>all is Call, not all");
   assert.deepEqual((await first("Procurement Method: Discretionary", 3)).sort(), ["20261209002", "20261211003", "20261211015"]);
   const plain = await first("mental health");
   for (const query of ["'mental health'", "\u2018mental health\u2019", '"mental health"', "(mental health)?"]) assert.deepEqual(await first(query), plain, query);
@@ -204,7 +206,7 @@ test("a search of only a broken character goes to full-text search, not out as a
 test("a name with the City's broken character is found as an answer shows it, and as people write it", async (t) => {
   const calls = mock(t, { others: 0, staff: 0 });
   await searchNotices("O\u2019Brien Pat", 2);
-  assert.match(calls[1].get("$select"), /'\u001a','-'\),'{4},'-'\) as our_text$/, "personnel listings too");
+  assert.match(calls[1].get("$select"), /'\u001a','-'\),'{4},'-'\) as our_text,/, "personnel listings too");
   assert.match(calls[1].get("$where"), /like '%O-BRIEN%'/);
   t.mock.restoreAll();
   cityAnswers(t, [...recorded.values()].filter((n) => n.section_name !== "Changes in Personnel"));
