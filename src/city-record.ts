@@ -88,13 +88,13 @@ export function nyNow(now: Date = new Date(clock.now())): string {
 }
 
 // Polite requests to NYC Open Data (issue #22). One query per tool call, no background
-// polling and no cache: every answer is live. Each request has a timeout and an identifying
+// polling and no cache: every answer is live. (Two tools can send more: see below.) Each request has a timeout and an identifying
 // User-Agent, and a 429 or 5xx is retried at most twice, honoring Retry-After
 // (Socrata throttles with 429: https://dev.socrata.com/docs/response-codes.html).
 // The optional app token goes in the X-App-Token header, which Socrata calls "the preferred
 // method" for SODA 2.x (https://dev.socrata.com/docs/app-tokens.html), never in the URL (#26).
-// There is no cache. get_open_solicitations is the one tool that can make two requests in a
-// call: one after the other, never at once, sharing one time budget (CALL_BUDGET_MS).
+// There is no cache. get_open_solicitations can make two requests in a call, and
+// a search_notices of several words up to three (searchNotices): one after the other, never at once, sharing one time budget (CALL_BUDGET_MS).
 export const USER_AGENT = `nyc-record-mcp/${PACKAGE_VERSION} (+https://github.com/BetaNYC/nyc-record-mcp)`;
 export const REQUEST_TIMEOUT_MS = 30_000;
 /** Full-text search ($q) gets longer, with a written reason: on 2026-11-18, $q queries on this
@@ -130,6 +130,7 @@ export function retryWaitMs(retryAfter: string | null, attempt: number, now = Da
 
 function failure(status: number): string {
   if (status === 400) return "NYC Open Data rejected the query (HTTP 400). Check the search words, agency name or dates, and try again.";
+  if (status === 414) return "The search is too long for NYC Open Data (HTTP 414). Use fewer words.";
   if (status === 429) return "NYC Open Data is limiting requests right now (HTTP 429), even after waiting. Try again in a minute; setting SOCRATA_APP_TOKEN raises the limit.";
   if (status >= 500) return `NYC Open Data had a server error (HTTP ${status}), even after retrying. Try again in a few minutes.`;
   return `NYC Open Data answered with HTTP ${status}. Try again, or check the dataset at https://data.cityofnewyork.us/d/${DATASET_ID}.`;
@@ -275,13 +276,25 @@ export function searchWords(query: string): string[] {
   return [...new Set(words)];
 }
 
-/** One word's test. A word of 3 letters or fewer must start a word, or "art" would match "department".
+/** Text for inside a `like` pattern: `%` and `_` typed in a search mean themselves (`\\%` checked live
+ * 2026-12-30), so "OP_N DATA" does not find "OPEN DATA". */
+const likeText = (s: string): string => soqlString(s.replace(/[\\%_]/g, "\\$&"));
+
+/** All the words' tests. The plain ones go first: they rule out most rows before the nine word-start
+ * tests of each short word, which made "Li Wu" run past 60 s. */
+function wordTests(words: string[], plurals: boolean): string {
+  const short = words.filter((w) => w.length <= 3);
+  return [...short.map((w) => `${SEARCH_TEXT} like '%${likeText(w)}%'`), ...words.filter((w) => w.length > 3).concat(short).map((w) => wordTest(w, plurals))].join(" AND ");
+}
+
+/** One word's test. `plurals`: a plural also finds its singular; off for personnel listings, where
+ * "James" would find "Jamel". A word of 3 letters or fewer must start a word, or "art" would match "department".
  * ponytail: a longer word also matches inside a longer one, and a plural is matched by dropping its
  * final s, or 's ("hearings" finds "hearing", but "cities" does not find "city"). SoQL has no word match
  * outside $q; use $q again if NYC Open Data makes it fast. */
-function wordTest(word: string): string {
-  if (word.length > 3) return `${SEARCH_TEXT} like '%${soqlString(word.length > 4 ? word.replace(/['\u2019]S$|(?<=[^S])S$/, "") : word)}%'`;
-  return `(${[..." (>/-,;:\n"].map((before) => `${SEARCH_TEXT} like '%${before}${soqlString(word)}%'`).join(" OR ")})`;
+function wordTest(word: string, plurals: boolean): string {
+  if (word.length > 3) return `${SEARCH_TEXT} like '%${likeText(plurals && word.length > 4 ? word.replace(/['\u2019]S$|(?<=[^S])S$/, "") : word)}%'`;
+  return `(${[..." (>/-,;:\n"].map((before) => `${SEARCH_TEXT} like '%${before}${likeText(word)}%'`).join(" OR ")})`;
 }
 
 /**
@@ -290,19 +303,19 @@ function wordTest(word: string): string {
  * Data and not here, and it matches the words anywhere, so notices about neither came first.
  * Instead `like` asks for every word, in two steps. First every notice that is not a Changes in
  * Personnel listing (about 130,000, 1 to 4 s): those with the exact phrase, then the rest, each
- * newest first. Personnel listings (985,239, 1 to 40 s; $q timed out on the same names) come after them, newest first, and are
+ * newest first. Personnel listings (985,239, 1 to 44 s; $q timed out on the same names) come after them, newest first, and are
  * asked for only when the other notices do not fill the page. Asked together, they took up to 60 s.
  */
 export async function searchNotices(query: string, limit = 25, offset = 0): Promise<NoticePage> {
   const words = searchWords(query);
   if (words.length < 2) return page({ q: query, order: "start_date DESC" }, limit, offset);
   const deadline = clock.now() + CALL_BUDGET_MS;
-  const phrase = soqlString(query.toUpperCase().replace(/["\u201c\u201d]/g, " ").trim().replace(/\s+/g, " "));
-  const search = async (section: string, fields: string[], order: string, n: number, skip: number) => {
+  const phrase = likeText(query.toUpperCase().replace(/["\u201c\u201d]/g, " ").trim().replace(/\s+/g, " "));
+  const search = async (section: string, fields: string[], plurals: boolean, order: string, n: number, skip: number) => {
     const found = await page(
       {
         select: `*,${searchText(fields)} as ${SEARCH_TEXT}`,
-        where: `${section} AND ${words.map(wordTest).join(" AND ")}`,
+        where: `${section} AND ${wordTests(words, plurals)}`,
         order,
         timeoutMs: SEARCH_TIMEOUT_MS,
       },
@@ -314,23 +327,25 @@ export async function searchNotices(query: string, limit = 25, offset = 0): Prom
   };
   const NOT_PERSONNEL = "(section_name is null OR section_name!='Changes in Personnel')";
   const order = `case(${SEARCH_TEXT} like '%${phrase}%',1,true,0) DESC,start_date DESC`;
-  const first = await search(NOT_PERSONNEL, NOTICE_FIELDS, order, limit, offset);
+  const first = await search(NOT_PERSONNEL, NOTICE_FIELDS, true, order, limit, offset);
   const searchNote =
-    "Every notice here has every word of the search. Those with the exact phrase come first, then the rest, each newest first; Changes in Personnel listings come after all other notices.";
+    "Every notice here has every word of the search; a word can match inside a longer word, and a plural can match its singular. Notices with the exact phrase come first, then the rest, each newest first. Changes in Personnel listings come after all other notices, newest first, with no exact-phrase order.";
   if (first.more) return { ...first, searchNote };
 
   // How many other notices match, to know how many personnel listings earlier pages gave. Only a
   // page that starts past the last of them has to ask.
   let others = offset + first.notices.length;
   if (offset > 0 && first.notices.length === 0) {
-    const tests = words.map(wordTest).join(" AND ").replaceAll(SEARCH_TEXT, searchText(NOTICE_FIELDS));
-    const [row] = await sodaFetch({ $select: "count(1) as n", $where: `${NOT_PERSONNEL} AND ${tests}` }, SEARCH_TIMEOUT_MS, deadline);
+    // Two steps, so the long searched-text expression is sent once: sent once per word test, it made
+    // a 27,000-character URL for "Li Wu", which NYC Open Data refused (HTTP 414).
+    const $query = `SELECT ${searchText(NOTICE_FIELDS)} as ${SEARCH_TEXT}, section_name WHERE ${NOT_PERSONNEL} AND ${wordTests(words, true)} |> SELECT count(1) as n`;
+    const [row] = await sodaFetch({ $query }, SEARCH_TIMEOUT_MS, deadline);
     others = Number(row?.n ?? 0);
   }
   const room = limit - first.notices.length;
   try {
     // With no room left, this only learns whether a personnel listing follows.
-    const staff = await search("section_name='Changes in Personnel'", PERSONNEL_FIELDS, "start_date DESC", room, Math.max(0, offset - others));
+    const staff = await search("section_name='Changes in Personnel'", PERSONNEL_FIELDS, false, "start_date DESC", room, Math.max(0, offset - others));
     return { notices: [...first.notices, ...staff.notices], offset, more: staff.more, searchNote };
   } catch (err) {
     // The other notices are still an answer. Asking again at the next offset tries the listings again.

@@ -41,7 +41,7 @@
         "steps": [
           "cleaned"
         ],
-        "detail": "The only change to the City's fields: each broken control character in a notice's text is shown as �. The dataset has such a character where a dash, a curly quote or another character was lost. An answer that has one says how many; the notice's page on City Record Online (its betanyc_link) still has the original. An answer with none is as published. The official record is the City Record Online dataset: https://data.cityofnewyork.us/d/dg92-zbpx"
+        "detail": "The only change to the City's fields: each broken control character in a notice's text is shown as �. The dataset has such a character where a dash, a curly quote or another character was lost. An answer that has one says how many; a notice's page on City Record Online (its betanyc_link) still has the original; a Changes in Personnel listing has no such page. An answer with none is as published. The official record is the City Record Online dataset: https://data.cityofnewyork.us/d/dg92-zbpx"
       },
       "verify_at": "https://a856-cityrecord.nyc.gov/",
       "freshness": {

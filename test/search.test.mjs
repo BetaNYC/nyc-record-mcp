@@ -13,9 +13,10 @@ function mock(t, { others, staff }) {
   t.mock.method(globalThis, "fetch", async (url) => {
     const p = new URL(String(url)).searchParams;
     calls.push(p);
+    assert.ok(String(url).length < 8000, `URL of ${String(url).length} characters`);
     const isStaff = p.get("$where")?.startsWith("section_name='Changes in Personnel'");
     if (isStaff && staff === null) throw new DOMException("slow", "TimeoutError");
-    if (p.get("$select")?.startsWith("count(1)")) return Response.json([{ n: String(others) }]);
+    if (p.get("$query")?.endsWith("SELECT count(1) as n")) return Response.json([{ n: String(others) }]);
     const all = isStaff ? rows("S", staff) : rows("N", others);
     const off = Number(p.get("$offset"));
     return Response.json(all.slice(off, off + Number(p.get("$limit"))));
@@ -43,7 +44,7 @@ test("words lose quotes and outer punctuation, repeats count once, and a short w
   const calls = mock(t, { others: 5, staff: 0 });
   await searchNotices("art grants", 2);
   assert.match(calls[0].get("$where"), /like '% ART%' OR .*like '%\(ART%'/);
-  assert.doesNotMatch(calls[0].get("$where"), /like '%ART%'/);
+  assert.match(calls[0].get("$where"), /like '%ART%' AND .*like '%GRANT%' AND \(.*like '% ART%'/, "the plain test only narrows; the word-start test still applies");
 });
 
 test("paging runs through the other notices, then the personnel listings, with none missed or repeated", async (t) => {
@@ -51,7 +52,7 @@ test("paging runs through the other notices, then the personnel listings, with n
     mock(t, { others, staff });
     const seen = [];
     for (let offset = 0, more = true; more; offset += 3) {
-      const page = await searchNotices("open data", 3, offset);
+      const page = await searchNotices("Li Wu", 3, offset); // short words make the longest queries
       seen.push(...ids(page));
       more = page.more;
       assert.ok(seen.length <= others + staff);
@@ -71,4 +72,14 @@ test("if the personnel listings cannot be searched, the other notices still come
   t.mock.restoreAll();
   mock(t, { others: 0, staff: null });
   assert.equal((await callTool("search_notices", { query: "open data" })).isError, true, "nothing found and not all searched is a failure, not an empty answer");
+});
+
+test("% and _ in a search mean themselves, and a name in personnel listings is not cut like a plural", async (t) => {
+  const calls = mock(t, { others: 0, staff: 1 });
+  await searchNotices("OP_N 100% James", 3);
+  const [others, staff] = calls.map((c) => c.get("$where"));
+  assert.ok(others.includes("like '%OP\\_N%'"), others);
+  assert.ok(calls[0].get("$order").includes("like '%OP\\_N 100\\% JAMES%'"));
+  assert.ok(others.includes("like '%JAME%'"));
+  assert.ok(staff.includes("like '%JAMES%'") && !staff.includes("like '%JAME%'"));
 });

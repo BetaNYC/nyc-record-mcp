@@ -94,7 +94,7 @@ export const ANSWER_GUIDE =
   "An empty answer means no notice in the dataset matched, not that none was published. " +
   "About 88% of notices are Changes in Personnel listings with no notice type: keyword, agency and date " +
   "searches can be mostly those, and the type tools never return them. search_notices can take " +
-  "40 seconds for a rare name; the agency, type and date tools are faster. ";
+  "a minute for a rare name; the agency, type and date tools are faster. ";
 
 export const SERVER_INSTRUCTIONS =
   "Notices published in The City Record, New York City's official newspaper, from the City Record Online " +
@@ -359,7 +359,7 @@ function answer(page: NoticePage, use: { limit: number; note?: string }, open?: 
     ...(use.note ? { note: use.note } : {}),
     ...(page.searchNote ? { search_note: page.searchNote } : {}),
     ...(marked
-      ? { broken_characters: `${marked} control character(s) in the City's data, where a dash, quote or other character was lost, show here as \uFFFD. BetaNYC marked them; each notice's betanyc_link has the City's own copy.` }
+      ? { broken_characters: `${marked} control character(s) in the City's data, where a dash, quote or other character was lost, show here as \uFFFD. BetaNYC marked them; for a notice with a City Record Online page, betanyc_link shows the original.` }
       : {}),
     ...(noMatch ? { no_match: noMatch } : {}),
     ...(open ? openSummary(open, cityRows, cancelled) : {}),
