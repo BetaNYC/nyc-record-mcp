@@ -113,3 +113,21 @@ test("a short word is found after every character that comes before one in the r
   const missed = [...recorded].filter((c) => !where.includes(`like '%${c === "'" ? "''" : c === "_" ? "\\_" : c}143%'`));
   assert.deepEqual(missed.sort(), ["<", "=", "\u00b0"], "left out: HTML tags, web addresses, degrees");
 });
+
+test("a notice that matches only through its HTML is still listed, and the answer names it", async (t) => {
+  const recorded = new Map();
+  const dir = new URL("../eval/fixtures/", import.meta.url);
+  const read = (v) => {
+    if (typeof v === "string" && /^\s*[[{]/.test(v)) try { return read(JSON.parse(v)); } catch {}
+    if (v && typeof v === "object") { if (v.request_id) recorded.set(v.request_id, v); Object.values(v).forEach(read); }
+  };
+  for (const file of readdirSync(dir)) read(JSON.parse(readFileSync(new URL(file, dir), "utf8")));
+  const real = { request_id: "REAL", short_title: "Black-owned family planning spa meeting contractors", additional_description_1: "<p style='color:black'>x</p>" };
+  for (const [query, id] of [["Black owned", "20261214002"], ["family planning", "20260819019"], ["spa meeting", "20260819019"]]) {
+    t.mock.method(globalThis, "fetch", async () => Response.json([recorded.get(id), real, { ...real, request_id: "REAL2" }]));
+    const { notices, searchNote } = await searchNotices(query, 2);
+    assert.deepEqual(notices.map((n) => n.request_id), [id, "REAL"], "nothing is dropped");
+    assert.match(searchNote, new RegExp(`^Do not count these as about the search: .* reader sees: ${id}\\. Every notice`), query);
+    t.mock.restoreAll();
+  }
+});

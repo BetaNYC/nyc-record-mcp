@@ -286,11 +286,23 @@ const likeText = (s: string): string => soqlString(s.replace(/[\\%_]/g, "\\$&"))
  * broken dashes and quotes. Not `<`: "Li Wu" would match the HTML tag <li> of any list. */
 const WORD_STARTS = [..." \n\r\t\u00a0\u001a(>/-,;:.$@#+&*)?![_`'\"\u00a7\u2018\u2019\u201c\u201d\u2013\u2014\u2022"];
 
+const singular = (word: string): string => (word.length > 4 ? word.replace(/['\u2019]S$|(?<=[^S])S$/, "") : word);
+
+/** True when a notice matches only through its HTML ("Black owned" matched `color:black` in a notice about
+ * life jackets). SoQL cannot take tags out of the text, and dropping the row here would break paging, so
+ * the answer names these notices instead. Same word rules as wordTest. */
+function onlyInHtml(notice: CityRecordNotice, words: string[]): boolean {
+  const fields = notice as Record<string, unknown>;
+  const read = NOTICE_FIELDS.map((f) => String(fields[f] ?? "").replace(/<\/?[a-z][^>]*>|&#?\w+;/gi, " ")).join(" ");
+  const text = ` ${read}`.toUpperCase();
+  return !words.map(singular).every((w) => (w.length > 3 ? text.includes(w) : WORD_STARTS.some((before) => text.includes(before + w))));
+}
+
 /** All the words' tests. The plain ones go first: they rule out most rows before the word-start
  * tests of each short word, which made "Li Wu" run past 60 s. `plurals`: a plural also finds its
  * singular; off for personnel listings, where "James" would find "Jamel". */
 function wordTests(words: string[], plurals: boolean): string {
-  const stems = plurals ? words.map((w) => (w.length > 4 ? w.replace(/['\u2019]S$|(?<=[^S])S$/, "") : w)) : words;
+  const stems = plurals ? words.map(singular) : words;
   const short = stems.filter((w) => w.length <= 3);
   return [...short.map((w) => `${SEARCH_TEXT} like '%${likeText(w)}%'`), ...stems.filter((w) => w.length > 3).concat(short).map(wordTest)].join(" AND ");
 }
@@ -336,7 +348,9 @@ export async function searchNotices(query: string, limit = 25, offset = 0): Prom
   const NOT_PERSONNEL = "(section_name is null OR section_name!='Changes in Personnel')";
   const order = `case(${SEARCH_TEXT} like '%${phrase}%',1,true,0) DESC,start_date DESC`;
   const first = await search(NOT_PERSONNEL, NOTICE_FIELDS, true, order, limit, offset);
+  const hidden = first.notices.filter((n) => onlyInHtml(n, words)).map((n) => n.request_id);
   const searchNote =
+    (hidden.length ? `Do not count these as about the search: they match only through formatting code (HTML) in their text, not words a reader sees: ${hidden.join(", ")}. ` : "") +
     "Every notice here has every word of the search; a word can match inside a longer word, and a plural can match its singular. Notices with the exact phrase come first, then the rest, each newest first. Changes in Personnel listings come after all other notices, newest first, with no exact-phrase order.";
   if (first.more) return { ...first, searchNote: `${searchNote} This page did not reach them.` };
 
