@@ -206,6 +206,19 @@ export const SOURCE = {
   sourceUrl: `${BASE_URL}/d/${DATASET_ID}`,
 } as const;
 
+/**
+ * The link to one notice (#52), made by BetaNYC from its request_id. Checked by hand 2026-12-30:
+ * City Record Online has a page per request ID for notices from 2003, 2024 and 2026 (11-digit IDs
+ * starting with the year). Changes in Personnel listings have small IDs (2 to 1007744 that day, all
+ * 985,239 of them, no duplicates) and no page there (it redirects), so they link to their own row on
+ * NYC Open Data. Null when a row has no usable request_id.
+ */
+export function noticeLink(requestId: unknown): string | null {
+  const id = String(requestId ?? "");
+  if (/^20\d{9}$/.test(id)) return `https://a856-cityrecord.nyc.gov/RequestDetail/${id}`;
+  return /^\d+$/.test(id) ? `${BASE_URL}/resource/${DATASET_ID}.json?request_id=${id}` : null;
+}
+
 /** One page of notices: the rows asked for, and whether more match after them (#25). */
 export interface NoticePage {
   notices: CityRecordNotice[];

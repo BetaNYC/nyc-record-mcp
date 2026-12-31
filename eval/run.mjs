@@ -102,10 +102,10 @@ function invariants(r, body, text) {
   if (body.source?.source_url !== SOURCE_URL || !text.endsWith(SOURCE_URL)) bad.push("link");
   if (body.source?.as_of_kind !== "retrieved" || !body.source?.as_of) bad.push("as-of");
   // The last line is the Source line: "Source: City Record Online …", or, for the open list
-  // (BetaNYC's arrangement), "BetaNYC modified this data: … Official record: City Record Online …".
+  // (BetaNYC's arrangement), "BetaNYC modified this data: … Official record (link to the whole dataset): City Record Online …".
   const last = text.split("\n").at(-1);
   const modified = body.source?.changed_by_betanyc?.kind === "modified-by-betanyc";
-  if (modified ? !/^BetaNYC modified this data: .* Official record: City Record Online /.test(last) : !/^Source: City Record Online /.test(last)) bad.push("Source line last");
+  if (modified ? !/^BetaNYC modified this data: .* Official record \(link to the whole dataset\): City Record Online /.test(last) : !/^Source: City Record Online /.test(last)) bad.push("Source line last");
   if (body.showing !== body.notices?.length) bad.push("showing");
   return bad;
 }

@@ -80,7 +80,7 @@ test("about_data says BetaNYC modified get_open_solicitations, and the other six
     /the older notice is listed by request_id and dates in the newer one's supersedes, and its full row is available with include_superseded: true/,
     /A matched cancellation notice is listed in a separate cancelled list, but a cancellation never takes a solicitation off the list/,
     /A notice whose due time is 00:00 \(no closing time given\) stays listed through the end of its due date/,
-    /BetaNYC's labels are added under betanyc_notes/,
+    /BetaNYC's labels are added under betanyc_notes and a link to each notice under betanyc_link/,
     /Every row that is listed, in notices or in cancelled, keeps every City field unchanged/,
     /The official record is the City Record Online dataset: https:\/\/data\.cityofnewyork\.us\/d\/dg92-zbpx/,
   ]) assert.match(s.changed_by_betanyc.detail, words);

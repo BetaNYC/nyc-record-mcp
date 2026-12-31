@@ -14,6 +14,7 @@ import {
   getPublicHearings,
   getOpenSolicitations,
   getNoticesByDateRange,
+  noticeLink,
 } from "./city-record.js";
 import {
   BETANYC_INSTRUCTIONS,
@@ -89,7 +90,7 @@ export function openSolicitationsChange(includeSuperseded: boolean): ChangedByBe
 export const ANSWER_GUIDE =
   "Every City Record tool answers with two text blocks. The first is JSON: showing, more_available and, when more " +
   "notices match, how_to_get_more (call again with that offset), the notices, and source. Six tools give the notices " +
-  "exactly as published; get_open_solicitations is BetaNYC's arrangement, not the official record. The last block is the Source line with the link and the time it was fetched; cite that line. " +
+  "exactly as published; get_open_solicitations is BetaNYC's arrangement, not the official record. Each notice's own link is betanyc_link, added by BetaNYC; give that one for a notice. The last block is the Source line with the time it was fetched and the link to the whole dataset; cite that line. " +
   "An empty answer means no notice in the dataset matched, not that none was published. " +
   "About 88% of notices are Changes in Personnel listings with no notice type: keyword, agency and date " +
   "searches can be mostly those, and the type tools never return them. search_notices is a full-text " +
@@ -354,16 +355,28 @@ function answer(page: NoticePage, use: { limit: number; note?: string }, open?: 
     ...(use.note ? { note: use.note } : {}),
     ...(noMatch ? { no_match: noMatch } : {}),
     ...(open ? openSummary(open, cityRows) : {}),
-    notices: listed,
+    notices: listed.map(present),
     // For the open list, provenance() adds changed_by_betanyc (kind and detail).
     source: p.provenance,
   };
   return {
     content: [
       { type: "text" as const, text: JSON.stringify(body, null, 2) },
-      { type: "text" as const, text: p.text },
+      { type: "text" as const, text: datasetLine(p.text) },
     ],
   };
+}
+
+/** A notice as answered: the City's fields, then BetaNYC's link to that one notice (#52). */
+function present<T extends object>(n: T): T & { betanyc_link?: string } {
+  const link = noticeLink((n as { request_id?: unknown }).request_id);
+  return link ? { ...n, betanyc_link: link } : n;
+}
+
+/** The shared Source line, saying its link is the whole dataset's: an assistant gave that link as
+ * the notice's own (#52). A test fails if the shared module's words change. */
+function datasetLine(text: string): string {
+  return text.replace(" Link: ", " Link to the whole dataset: ").replace(" Official record: ", " Official record (link to the whole dataset): ");
 }
 
 /** What an agency search that matched no agency name says, instead of a bare empty list. */
@@ -389,7 +402,7 @@ function openSummary(open: OpenExtras, cityRows: number) {
   return {
     city_notices_on_this_page: cityRows,
     folded_into_newer_notice: folded,
-    ...(cancelled.length ? { cancelled } : {}),
+    ...(cancelled.length ? { cancelled: cancelled.map(present) } : {}),
     paging_note:
       `offset, limit and more_available count notices as NYC Open Data returns them: ${cityRows} on this page. ` +
       (open.includeSuperseded

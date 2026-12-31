@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { TOOLS, callTool, parseToolArgs, OPEN_SOLICITATIONS_CHANGES, ANSWER_GUIDE, betanyc } from "../dist/tools.js";
-import { SOURCE } from "../dist/city-record.js";
+import { SOURCE, noticeLink } from "../dist/city-record.js";
 
 const FIXTURE = Array.from({ length: 500 }, (_, i) => ({
   request_id: String(20260000000 + i),
@@ -125,7 +125,7 @@ test("every City Record tool's first text block is JSON alone, and the Source li
     let body;
     assert.doesNotThrow(() => (body = JSON.parse(r.content[0].text)), `${name}: content[0].text is not JSON`);
     for (const key of ["showing", "offset", "more_available", "notices", "source"]) assert.ok(key in body, `${name}: ${key}`);
-    assert.match(r.content.at(-1).text, /^(Source: City Record Online .*Link:|BetaNYC modified this data: .* Official record: City Record Online \(NYC Department of Citywide Administrative Services\),) https:\/\/data\.cityofnewyork\.us\/d\/dg92-zbpx$/, name);
+    assert.match(r.content.at(-1).text, /^(Source: City Record Online .*Link to the whole dataset:|BetaNYC modified this data: .* Official record \(link to the whole dataset\): City Record Online \(NYC Department of Citywide Administrative Services\),) https:\/\/data\.cityofnewyork\.us\/d\/dg92-zbpx$/, name);
   }
 });
 
@@ -209,7 +209,7 @@ test("get_open_solicitations says BetaNYC modified the data, in about_data's wor
     const { body, line } = parse(r);
     if (name === "get_open_solicitations") {
       assert.deepEqual(body.source.changed_by_betanyc, { kind: "modified-by-betanyc", detail: "left some records out and reshaped it" });
-      assert.match(line, /^BetaNYC modified this data: left some records out and reshaped it\. This copy should not be considered the official record\. Fetched from the source for this answer at .*\. Official record: City Record Online \(NYC Department of Citywide Administrative Services\), https:\/\/data\.cityofnewyork\.us\/d\/dg92-zbpx$/);
+      assert.match(line, /^BetaNYC modified this data: left some records out and reshaped it\. This copy should not be considered the official record\. Fetched from the source for this answer at .*\. Official record \(link to the whole dataset\): City Record Online \(NYC Department of Citywide Administrative Services\), https:\/\/data\.cityofnewyork\.us\/d\/dg92-zbpx$/);
       // The same words about_data gives for this tool.
       const about = betanyc.call("about_data", { topic: "get_open_solicitations" }).content[0].text;
       assert.ok(about.includes("BetaNYC modified this data: left some records out and reshaped it. This copy should not be considered the official record."));
@@ -233,7 +233,7 @@ test("the six unchanged tools pass the City's rows through untouched, in the ord
   assert.ok(!six.includes("get_open_solicitations"));
   for (const name of six) {
     const { body } = parse(await callTool(name, { ...CALLS[name], limit: 30, offset: 7 }));
-    assert.deepEqual(body.notices, FIXTURE.slice(7, 37), name);
+    assert.deepEqual(body.notices.map(({ betanyc_link, ...city }) => city), FIXTURE.slice(7, 37), name);
   }
 });
 
@@ -242,4 +242,24 @@ test("the six unchanged tools pass the City's rows through untouched, in the ord
 test("the answer guide says which tools give the notices as published, and that the open list is arranged", () => {
   assert.doesNotMatch(ANSWER_GUIDE, /the notices exactly as NYC Open Data publishes them, and source/);
   assert.match(ANSWER_GUIDE, /Six tools give the notices exactly as published; get_open_solicitations is BetaNYC's arrangement, not the official record/);
+});
+
+// #52: an assistant gave the dataset's link as the notice's. Every tool that returns notices gives
+// each one its own link, in BetaNYC's field, and the Source line says its link is the whole dataset.
+test("every notice from every tool carries its own link, and the Source line's link says it is the whole dataset", async (t) => {
+  mockDataset(t);
+  for (const [name, args] of Object.entries(CALLS)) {
+    const { body, line } = parse(await callTool(name, args));
+    assert.ok(body.notices.length > 0, name);
+    for (const n of body.notices) assert.equal(n.betanyc_link, `https://a856-cityrecord.nyc.gov/RequestDetail/${n.request_id}`, name);
+    assert.match(line, /(Link to the whole dataset: |Official record \(link to the whole dataset\): .*)https:\/\/data\.cityofnewyork\.us\/d\/dg92-zbpx$/, name);
+  }
+});
+
+test("a Changes in Personnel listing, which has no City Record page, links to its own row; no ID, no link", async (t) => {
+  assert.equal(noticeLink("20021219009"), "https://a856-cityrecord.nyc.gov/RequestDetail/20021219009");
+  assert.equal(noticeLink("5755"), "https://data.cityofnewyork.us/resource/dg92-zbpx.json?request_id=5755");
+  for (const bad of [undefined, null, "", "x/../y", "2026 1"]) assert.equal(noticeLink(bad), null);
+  mockDataset(t, [{ short_title: "no id" }]);
+  assert.deepEqual(parse(await callTool("search_notices", { query: "parks" })).body.notices, [{ short_title: "no id" }]);
 });
