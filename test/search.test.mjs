@@ -2,10 +2,11 @@
 // Changes in Personnel listings. Offline: fetch is mocked and answers by which section is asked for.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { callTool } from "../dist/tools.js";
 import { searchNotices, searchWords } from "../dist/city-record.js";
 
-const rows = (prefix, n) => Array.from({ length: n }, (_, i) => ({ request_id: `${prefix}${i}`, betanyc_search_text: "OURS" }));
+const rows = (prefix, n) => Array.from({ length: n }, (_, i) => ({ request_id: `${prefix}${i}`, our_text: "OURS" }));
 
 /** `others` notices and `staff` personnel listings match; `staff: null` makes that request fail. */
 function mock(t, { others, staff }) {
@@ -13,7 +14,7 @@ function mock(t, { others, staff }) {
   t.mock.method(globalThis, "fetch", async (url) => {
     const p = new URL(String(url)).searchParams;
     calls.push(p);
-    assert.ok(String(url).length < 8000, `URL of ${String(url).length} characters`);
+    assert.ok(String(url).length < 15000, `URL of ${String(url).length} characters`);
     const isStaff = p.get("$where")?.startsWith("section_name='Changes in Personnel'");
     if (isStaff && staff === null) throw new DOMException("slow", "TimeoutError");
     if (p.get("$query")?.endsWith("SELECT count(1) as n")) return Response.json([{ n: String(others) }]);
@@ -34,23 +35,23 @@ test("one word goes to full-text search, as before; several words do not", async
   assert.equal(calls.length, 2, "a page filled by other notices asks nothing about personnel listings");
   const [where, order] = [calls[1].get("$where"), calls[1].get("$order")];
   assert.equal(calls[1].get("$q"), null);
-  assert.ok(where.endsWith("AND betanyc_search_text like '%MAYOR%' AND betanyc_search_text like '%OFFICE%' AND betanyc_search_text like '%HEARING%'"), where);
-  assert.equal(order, "case(betanyc_search_text like '%MAYOR''S OFFICE HEARINGS%',1,true,0) DESC,start_date DESC,:id");
-  assert.ok(page.notices.every((n) => !("betanyc_search_text" in n)), "our computed column is not passed off as the City's");
+  assert.ok(where.endsWith("AND our_text like '%MAYOR%' AND our_text like '%OFFICE%' AND our_text like '%HEARING%'"), where);
+  assert.equal(order, "case(our_text like '%MAYOR''S OFFICE HEARINGS%',1,true,0) DESC,start_date DESC,:id");
+  assert.ok(page.notices.every((n) => !("our_text" in n)), "our computed column is not passed off as the City's");
 });
 
 test("words lose quotes and outer punctuation, repeats count once, and a short word must start a word", async (t) => {
   assert.deepEqual(searchWords(' "Open Data," (open) - R&D '), ["OPEN", "DATA", "R&D"]);
   assert.deepEqual(searchWords('"100%," % construction'), ["100%", "CONSTRUCTION"]);
-  const calls = mock(t, { others: 5, staff: 0 });
+  const calls = mock(t, { others: 5, staff: 0 }); // it checks the URL length: 15,004 was answered, 18,004 refused (live, 2026-12-30)
   await searchNotices("art grants", 2);
-  assert.match(calls[0].get("$where"), /like '% ART%' OR .*like '%\(ART%'/);
-  assert.match(calls[0].get("$where"), /like '%ART%' AND .*like '%GRANT%' AND \(.*like '% ART%'/, "the plain test only narrows; the word-start test still applies");
+  assert.match(calls[0].get("$where"), /like '% ART%' OR .*like '%\(ART%'/s);
+  assert.match(calls[0].get("$where"), /like '%ART%' AND .*like '%GRANT%' AND \(.*like '% ART%'/s, "the plain test only narrows; the word-start test still applies");
   assert.ok(["\tART", "\rART", "\u00a0ART", "\u001aART", '"ART', "''ART"].every((w) => calls[0].get("$where").includes(`like '%${w}%'`)), "after the City's odd spaces and broken quotes too");
   const page = await searchNotices("Men's shelter", 2);
-  assert.match(calls[1].get("$where"), /like '%MEN%' AND .*like '%SHELTER%' AND \(.*like '% MEN%'/, "Men's is a short word too, or it would match department");
+  assert.match(calls[1].get("$where"), /like '%MEN%' AND .*like '%SHELTER%' AND \(.*like '% MEN%'/s, "Men's is a short word too, or it would match department");
   assert.match(page.searchNote, /did not reach them/);
-  await searchNotices("NYC DOE RFP air", 2); // mock() checks the URL length
+  await searchNotices("NYC RFP for a new bus at PS 11", 2);
 });
 
 test("paging runs through the other notices, then the personnel listings, with none missed or repeated", async (t) => {
@@ -89,4 +90,26 @@ test("% and _ in a search mean themselves, and a name in personnel listings is n
   assert.ok([others, staff].every((w) => w.includes("like '%100\\%%'")), "100% is not any 100");
   assert.ok(others.includes("like '%JAME%'"));
   assert.ok(staff.includes("like '%JAMES%'") && !staff.includes("like '%JAME%'"));
+});
+
+test("a short word is found after every character that comes before one in the recorded notices, but not in an HTML tag", async (t) => {
+  const recorded = new Set();
+  const dir = new URL("../eval/fixtures/", import.meta.url);
+  for (const file of readdirSync(dir)) {
+    // JSON text inside JSON text: read every string of it, however deep.
+    const read = (v) => {
+      if (typeof v === "string") {
+        if (/^\s*[[{]/.test(v)) try { return read(JSON.parse(v)); } catch {}
+        for (const [, before] of v.matchAll(/([^\p{L}\p{M}\p{N}])[\p{L}\p{N}]{1,3}(?![\p{L}\p{N}])/gu)) recorded.add(before);
+      } else if (v && typeof v === "object") Object.values(v).forEach(read);
+    };
+    const { key: _request, ...answer } = JSON.parse(readFileSync(new URL(file, dir), "utf8"));
+    read(answer);
+  }
+  assert.ok(recorded.size > 20, `${recorded.size} characters read`);
+  const calls = mock(t, { others: 5, staff: 0 });
+  await searchNotices("Room #143", 2);
+  const where = calls[0].get("$where");
+  const missed = [...recorded].filter((c) => !where.includes(`like '%${c === "'" ? "''" : c === "_" ? "\\_" : c}143%'`));
+  assert.deepEqual(missed.sort(), ["<", "=", "\u00b0"], "left out: HTML tags, web addresses, degrees");
 });

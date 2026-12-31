@@ -265,7 +265,7 @@ const NOTICE_FIELDS = [
 /** The only text columns a Changes in Personnel listing fills (checked on all 985,239, 2026-12-30). */
 const PERSONNEL_FIELDS = ["agency_name", "short_title", "section_name", "additional_description_1"];
 /** Our own computed column (the searched text, upper case); taken off the rows before they are answered. */
-const SEARCH_TEXT = "betanyc_search_text";
+const SEARCH_TEXT = "our_text";
 
 /** The searched text as one SoQL expression, upper case. */
 const searchText = (fields: string[]): string => `upper(' ' || ${fields.map((f) => `coalesce(${f},'')`).join(" || ' ' || ")})`;
@@ -281,9 +281,10 @@ export function searchWords(query: string): string[] {
  * 2026-12-30), so "OP_N DATA" does not find "OPEN DATA". */
 const likeText = (s: string): string => soqlString(s.replace(/[\\%_]/g, "\\$&"));
 
-/** What can stand before a word. \u00a0 is the City's non-breaking space and \u001a its broken dashes and
- * quotes: without them "RFI Staten Island" missed a notice titled "... (\u001aRFI\u001a)". */
-const WORD_STARTS = [..." (>/-,;:\n\r\t\"'\u00a0\u001a"];
+/** What can stand before a word: every such character found before a short word in the 501 notices of
+ * eval/fixtures (2026-12-30), and the usual punctuation. \u00a0 is the City's non-breaking space and \u001a its
+ * broken dashes and quotes. Not `<`: "Li Wu" would match the HTML tag <li> of any list. */
+const WORD_STARTS = [..." \n\r\t\u00a0\u001a(>/-,;:.$@#+&*)?![_`'\"\u00a7\u2018\u2019\u201c\u201d\u2013\u2014\u2022"];
 
 /** All the words' tests. The plain ones go first: they rule out most rows before the word-start
  * tests of each short word, which made "Li Wu" run past 60 s. `plurals`: a plural also finds its
